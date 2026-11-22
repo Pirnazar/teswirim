@@ -20,7 +20,7 @@ final class FeedMergerTests: XCTestCase {
         let controller = FeedController(kind: .pikir, clients: [
             .teswirler: FakeClient(site: .teswirler, items: teswirler, pageSize: 5),
             .makalam: FakeClient(site: .makalam, items: makalam, pageSize: 20),
-        ])
+        ], chronological: [.makalam: true, .teswirler: true])
         controller.maxRoundsPerLoad = 1
 
         await controller.start()
@@ -103,15 +103,74 @@ final class FeedMergerTests: XCTestCase {
         XCTAssertEqual(visible, visible.sorted(by: FeedMerger.newestFirst))
     }
 
-    func testRankedSourceLateNewerItemIsInsertedInOrder() {
+    /// A late ranked item that would land between rows already on screen is held (no jump under the
+    /// reader's finger); revealing puts it at its sorted position. Older items are appended as usual.
+    func testRankedLateItemAboveScreenIsHeldUntilRevealed() {
         var merger = FeedMerger(chronological: [.makalam: false, .teswirler: true])
         let p1 = [item(.makalam, "a", minutesAgo: 30, base: base), item(.makalam, "b", minutesAgo: 5, base: base)]
         merger.ingest(SourcePage(items: p1, nextCursor: "2", hasMore: true), from: .makalam)
         merger.ingest(SourcePage(items: [], nextCursor: nil, hasMore: false), from: .teswirler)
         XCTAssertEqual(merger.visible(for: .all).map(\.key.id), ["b", "a"])
+        let onScreenLast = merger.visible(for: .all).last!.publishedAt
         let p2 = [item(.makalam, "c", minutesAgo: 10, base: base), item(.makalam, "d", minutesAgo: 60, base: base)]
-        merger.ingest(SourcePage(items: p2, nextCursor: nil, hasMore: false), from: .makalam)
+        merger.ingest(SourcePage(items: p2, nextCursor: nil, hasMore: false), from: .makalam, holdingAbove: onScreenLast)
+        XCTAssertEqual(merger.visible(for: .all).map(\.key.id), ["b", "a", "d"], "rows on screen keep their places")
+        XCTAssertEqual(merger.heldCount(for: .all), 1)
+        merger.revealHeld()
         XCTAssertEqual(merger.visible(for: .all).map(\.key.id), ["b", "c", "a", "d"])
+        XCTAssertEqual(merger.heldCount(for: .all), 0)
+    }
+
+    /// The ranked Makalam stream must not hold back the chronological Teswirler stream: its "oldest seen"
+    /// says nothing about later pages, and waiting for it made the feed slow.
+    func testRankedSourceDoesNotHoldBackChronologicalOne() {
+        var merger = FeedMerger(chronological: [.makalam: false, .teswirler: true])
+        merger.ingest(SourcePage(items: [item(.makalam, "m", minutesAgo: 1, base: base)], nextCursor: "2", hasMore: true,
+                                 oldestDate: base.addingTimeInterval(-60)), from: .makalam)
+        let t = (0..<5).map { item(.teswirler, "t\($0)", minutesAgo: Double($0) * 60, base: base) }
+        merger.ingest(SourcePage(items: t, nextCursor: "5", hasMore: true), from: .teswirler)
+        XCTAssertEqual(merger.visible(for: .all).count, 6, "all Teswirler rows are visible although Makalam still has pages")
+        XCTAssertEqual(merger.nextSourceToLoad(for: .all), .teswirler)
+        // Makalam alone: it is the only source left, so it holds the horizon again.
+        XCTAssertEqual(merger.nextSourceToLoad(for: .makalam), .makalam)
+    }
+
+    /// Infinite scroll asks the chronological source and tops up the ranked one in the same round.
+    func testLoadMoreFetchesRankedSourceInParallelWhenItsBufferIsLow() async {
+        let teswirler = (0..<30).map { item(.teswirler, "t\($0)", minutesAgo: Double($0) * 3, base: base) }
+        let makalam = (0..<30).map { item(.makalam, "m\($0)", minutesAgo: Double($0) * 3 + 1, base: base) }
+        let t = FakeClient(site: .teswirler, items: teswirler, pageSize: 5)
+        let m = FakeClient(site: .makalam, items: makalam, pageSize: 5)
+        let controller = FeedController(kind: .pikir, clients: [.teswirler: t, .makalam: m])
+        await controller.start()
+        XCTAssertEqual(t.pageCalls, 1)
+        XCTAssertEqual(m.pageCalls, 1)
+        await controller.loadMore()
+        XCTAssertEqual(t.pageCalls, 2)
+        XCTAssertEqual(m.pageCalls, 2, "ranked source was topped up in the same round")
+        let visible = controller.visible
+        XCTAssertEqual(visible, visible.sorted(by: FeedMerger.newestFirst), "list stays sorted")
+        XCTAssertEqual(Set(visible.map(\.key)).count, visible.count)
+    }
+
+    /// The saved top of the feed is shown at launch and replaced by fresh pages without duplicates.
+    func testSnapshotIsShownUntilFirstPagesArrive() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("snap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FeedSnapshotStore(directory: dir)
+        let old = (0..<3).map { item(.teswirler, "t\($0)", minutesAgo: Double($0) + 10, base: base) }
+        store.save(old, kind: .pikir)
+        let fresh = [item(.teswirler, "new", minutesAgo: 1, base: base)] + old
+        let client = FakeClient(site: .teswirler, items: fresh, pageSize: 10)
+        let controller = FeedController(kind: .pikir, clients: [.teswirler: client], snapshots: store)
+        XCTAssertTrue(controller.showingSnapshot)
+        XCTAssertEqual(controller.visible.map(\.key.id), ["t0", "t1", "t2"], "snapshot visible before any request")
+        await controller.start()
+        XCTAssertFalse(controller.showingSnapshot)
+        XCTAssertEqual(controller.visible.map(\.key.id), ["new", "t0", "t1", "t2"])
+        XCTAssertEqual(store.load(.pikir).map(\.key.id), ["new", "t0", "t1", "t2"], "snapshot updated")
+        XCTAssertTrue(store.load(.pikir, now: Date().addingTimeInterval(FeedSnapshotStore.maxAge + 1)).isEmpty,
+                      "old snapshots are ignored")
     }
 
     func testEmptyPageWithCursorDoesNotLoopForever() async {

@@ -296,13 +296,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "У Makalam нет публичного API. Вход, публикация и сообщения работают через внутренние веб-маршруты сайта и ещё не проверены на тестовом аккаунте, поэтому временно отключены. Чтение работает без входа."
+            "value": "У Makalam нет публичного API. Вход работает через форму входа сайта. Публикация и сообщения идут через внутренние веб-маршруты и ещё не проверены на тестовом аккаунте, поэтому временно отключены."
           }
         },
         "tk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Makalam-yň açyk API-si ýok. Giriş, çap etmek we hatlar saýtyň içki web-ýollary arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen. Okamak girişsiz işleýär."
+            "value": "Makalam-yň açyk API-si ýok. Giriş saýtyň giriş formasy arkaly işleýär. Çap etmek we hatlar içki web-ýollar arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen."
           }
         }
       }
@@ -1242,6 +1242,23 @@
         }
       }
     },
+    "feed.heldPill": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё %d постов"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýene %d ýazgy"
+          }
+        }
+      }
+    },
     "feed.more": {
       "extractionState": "manual",
       "localizations": {
@@ -1272,6 +1289,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Çeşmeler elýeterli däl"
+          }
+        }
+      }
+    },
+    "feed.updating": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновляется…"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täzelenýär…"
           }
         }
       }
@@ -1442,6 +1476,346 @@
           "stringUnit": {
             "state": "translated",
             "value": "Parol"
+          }
+        }
+      }
+    },
+    "notif.actorAndOthers": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ и ещё %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ we ýene %d adam"
+          }
+        }
+      }
+    },
+    "notif.chats": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Непрочитанных чатов: %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d okalmadyk söhbetdeşlik"
+          }
+        }
+      }
+    },
+    "notif.count": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Непрочитанных уведомлений: %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d okalmadyk bildiriş"
+          }
+        }
+      }
+    },
+    "notif.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомления запрещены в настройках iOS."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildirişler iOS sazlamalarynda öçürilen."
+          }
+        }
+      }
+    },
+    "notif.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение само проверяет уведомления и непрочитанные чаты ваших аккаунтов на обоих сайтах. Сайты не отправляют push в iOS-приложения, поэтому проверка идёт раз в минуту, пока приложение открыто, а в фоне — когда это разрешит iOS: уведомление может прийти с задержкой."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goşundy iki saýtdaky hasaplaryňyzyň bildirişlerini we okalmadyk hatlaryny özi barlaýar. Saýtlar iOS goşundylaryna push ibermeýär, şonuň üçin barlag goşundy açykka her minutda, fonda bolsa iOS rugsat berende geçirilýär: bildiriş gijigip biler."
+          }
+        }
+      }
+    },
+    "notif.lastCheck": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последняя проверка: %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soňky barlag: %@"
+          }
+        }
+      }
+    },
+    "notif.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё %d новых уведомлений"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýene %d täze bildiriş"
+          }
+        }
+      }
+    },
+    "notif.openSettings": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть настройки"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sazlamalary aç"
+          }
+        }
+      }
+    },
+    "notif.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уведомления"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildirişler"
+          }
+        }
+      }
+    },
+    "notif.signedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы получать уведомления, войдите хотя бы на один сайт."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildiriş almak üçin saýtlaryň birine giriň."
+          }
+        }
+      }
+    },
+    "notif.toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показывать новые уведомления"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze bildirişleri görkez"
+          }
+        }
+      }
+    },
+    "notif.type.answer": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый комментарий или ответ"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze teswir ýa-da jogap"
+          }
+        }
+      }
+    },
+    "notif.type.follow": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый подписчик"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze yzarlaýjy"
+          }
+        }
+      }
+    },
+    "notif.type.like": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новая отметка «Нравится»"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze halanma"
+          }
+        }
+      }
+    },
+    "notif.type.mention": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вас упомянули"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siz bellendiňiz"
+          }
+        }
+      }
+    },
+    "notif.type.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Личное сообщение"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şahsy hat"
+          }
+        }
+      }
+    },
+    "notif.type.newArticle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новая статья"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze makala"
+          }
+        }
+      }
+    },
+    "notif.type.newPost": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый пост"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze pikir"
+          }
+        }
+      }
+    },
+    "notif.type.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новое уведомление"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Täze bildiriş"
+          }
+        }
+      }
+    },
+    "notif.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот сайт не отдаёт уведомления."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýt bildirişleri bermeýär."
           }
         }
       }

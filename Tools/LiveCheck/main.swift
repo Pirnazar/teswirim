@@ -73,6 +73,25 @@ func main() async {
         print("INFO \(site): pages=\(s.pagesLoaded) oldest=\(fmt(s.oldestSeen)) hasMore=\(s.hasMore)")
     }
 
+    print("INFO merged after 4 loads: visible=\(visible.count) held=\(feed.heldCount)")
+
+    // 2b. Speed as the app sees it: one client set for both tabs (Makalam pages are shared between them)
+    let timing = ClientFactory.make(store: MemorySecretStore())
+    var started = Date()
+    let pikirler = FeedController(kind: .pikir, clients: timing)
+    await pikirler.start()
+    let pikirlerTime = Date().timeIntervalSince(started)
+    started = Date()
+    let makalalar = FeedController(kind: .article, clients: timing)
+    await makalalar.start()
+    let makalalarTime = Date().timeIntervalSince(started)
+    print(String(format: "INFO first rows: Pikirler %.2fs (%d rows), Makalalar %.2fs (%d rows, Makalam page reused)",
+                 pikirlerTime, pikirlerTime.isNaN ? 0 : pikirler.visible.count, makalalarTime, makalalar.visible.count))
+    check("Makalalar shows rows right after first pages", !makalalar.visible.isEmpty)
+    started = Date()
+    await makalalar.loadMore()
+    print(String(format: "INFO Makalalar next load %.2fs → %d rows", Date().timeIntervalSince(started), makalalar.visible.count))
+
     // 3. Writes without a session must be refused locally, never sent
     do {
         _ = try await teswirler.publish(PikirDraft(site: .teswirler, text: "test"))
@@ -86,6 +105,13 @@ func main() async {
         _ = try await teswirler.conversations(cursor: nil)
         check("teswirler chats need session", false)
     } catch { check("teswirler chats need session", (error as? APIError) == .signInRequired) }
+
+    for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
+        do {
+            _ = try await client.activity()
+            check("\(site) notifications need session", false)
+        } catch { check("\(site) notifications need session", (error as? APIError) == .signInRequired) }
+    }
 
     print(failures == 0 ? "ALL LIVE CHECKS PASSED" : "\(failures) LIVE CHECK(S) FAILED")
     exit(failures == 0 ? 0 : 1)

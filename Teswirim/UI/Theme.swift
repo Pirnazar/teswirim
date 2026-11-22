@@ -66,16 +66,13 @@ struct AvatarView: View {
     var size: CGFloat = Theme.Metrics.avatar
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                ZStack {
-                    Theme.avatar
-                    Text(String(name.prefix(1)).uppercased())
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(Theme.avatarFg)
-                }
+        ZStack {
+            Theme.avatar
+            Text(String(name.prefix(1)).uppercased())
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(Theme.avatarFg)
+            if url != nil {
+                RemoteImage(url: url, points: size, placeholder: .clear)
             }
         }
         .frame(width: size, height: size)

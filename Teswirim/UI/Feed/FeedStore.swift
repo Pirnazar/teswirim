@@ -11,6 +11,10 @@ final class FeedStore {
     private(set) var isLoading = false
     private(set) var isRefreshing = false
     private(set) var canLoadMore = true
+    /// Late rows waiting behind the "N more" pill.
+    private(set) var heldCount = 0
+    /// The list on screen is the saved top of the feed from the previous launch.
+    private(set) var showingSnapshot = false
 
     var filter: SiteFilter = .all {
         didSet {
@@ -23,8 +27,8 @@ final class FeedStore {
 
     var kind: ContentKind { controller.kind }
 
-    init(kind: ContentKind, clients: [Site: SiteClient]) {
-        controller = FeedController(kind: kind, clients: clients)
+    init(kind: ContentKind, clients: [Site: SiteClient], snapshots: FeedSnapshotStore? = nil) {
+        controller = FeedController(kind: kind, clients: clients, snapshots: snapshots)
         controller.onChange = { [weak self] in self?.sync() }
     }
 
@@ -34,6 +38,8 @@ final class FeedStore {
         isLoading = controller.isLoading
         isRefreshing = controller.isRefreshing
         canLoadMore = controller.canLoadMore
+        heldCount = controller.heldCount
+        showingSnapshot = controller.showingSnapshot
     }
 
     func failureMessage(_ site: Site) -> String { controller.failureMessage(site) ?? "" }
@@ -42,4 +48,6 @@ final class FeedStore {
     func refresh() async { await controller.refresh() }
     func loadMore() async { await controller.loadMore() }
     func retry(_ site: Site) async { await controller.retry(site) }
+    func revealHeld() { controller.revealHeld() }
+    func saveSnapshot() { controller.saveSnapshot() }
 }

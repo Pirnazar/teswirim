@@ -30,7 +30,7 @@ Workflow **iOS** запускается на PR, при push в `main` и вру
 запускает XCTest на iPhone 17, отдельно собирает Release для iPhone без подписи и сохраняет `ios-test-results`
 с `.xcresult` на семь дней. Версия и bundle ID приложения заданы в `Config/App.xcconfig`.
 
-Для TestFlight нужна отдельная карточка **Teswirim** в App Store Connect с bundle ID `com.teswirim.app`.
+Для TestFlight нужна отдельная карточка **Teswirim** в App Store Connect с bundle ID `dev.pirnazar.teswirim`.
 В **Settings → Secrets and variables → Actions** задайте переменную `APPLE_TEAM_ID` и секреты `ASC_KEY_ID`,
 `ASC_ISSUER_ID` и `ASC_PRIVATE_KEY`. Последний содержит полный текст `.p8` командного ключа App Store Connect
 с правами на подпись и загрузку сборки. Подробности в [документации Apple](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/).
@@ -59,10 +59,11 @@ Tools\swift-win.cmd run --build-system native LiveCheck  # живые анони
 
 | Папка | Что внутри |
 | --- | --- |
-| `Teswirim/Core` | `Models` (всё адресуется парой «сайт + ID»), `FeedMerger` и `FeedController` (слияние лент), `TurboStream`, `HTMLBlocks`, `HTTP` (отдельный `URLSession` и cookie-jar на каждый сайт), `SecretStore`, `Coordinators` (черновики, публикация, отправка в чат) |
+| `Teswirim/Core` | `Models` (всё адресуется парой «сайт + ID»), `FeedMerger` и `FeedController` (слияние лент), `TurboStream`, `HTMLBlocks`, `HTTP` (отдельный `URLSession` и cookie-jar на каждый сайт), `SecretStore`, `Coordinators` (черновики, публикация, отправка в чат), `FeedSnapshotStore` (копия ленты для мгновенного запуска), `Activity` (уведомления: модель и `ActivityPlanner`) |
 | `Teswirim/API` | `TeswirlerClient`, `MakalamClient`: два независимых клиента и две независимые сессии |
 | `Teswirim/Platform` | `KeychainStore`: токены и cookie, по одному элементу Keychain на сайт |
-| `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны, тема, `AppModel` |
+| `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны, тема, `AppModel`, `RemoteImage` (кэш картинок), `NotificationService` (проверки и локальные уведомления) |
+| `Config` | `App.xcconfig` (версия, bundle ID), `Teswirim-Info.plist` (фоновое обновление) |
 | `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM); фикстуры — реальные анонимные ответы сайтов от 22.11.2026 |
 | `Tools` | `LiveCheck` (живая проверка чтения), `probe_auth.py` (проверка API с входом, запускаете вы сами), `swift-win.cmd` |
 
@@ -88,10 +89,17 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   Отдельного публичного списка статей нет (поиск требует запроса), поэтому статьи Makalam берутся из той же
   ленты `for_you`, и их там немного.
 - Пост и ответы: `GET {path}.data`. Статья (HTML `content`) вместе с обсуждением: `GET {article.path}_.data`.
-- Вход (`POST /login/`, Django-форма с CSRF), публикация (`POST /posts/action {intent:"create", key, posts:[…]}`,
-  `key` служит ключом идемпотентности), фото (`POST /posts/upload`) и чаты (`/chat-api/conversations…`,
-  `client_id` идемпотентен, заголовок `X-Chat-User`) восстановлены по JS веб-клиента. Это внутренние
-  cookie+CSRF-маршруты сайта, а не API, и с тестовым аккаунтом они не проверялись.
+- Вход: форма страницы `/login/` (маршрут React Router `routes/login`). Живым запросом проверено, что
+  `GET /login/_.data` ставит cookie `csrftoken` и отдаёт `csrfToken`, а форма отправляет поля
+  `csrfmiddlewaretoken`, пустую ловушку для ботов `website`, `username` и `password`. По модулю маршрута
+  ответ при ошибке — `{errors, wrongLogin, username, stamp, limit}`, при успехе — редирект. Приложение
+  отправляет форму в `POST /login/_.data`, сохраняет cookie-сессию Django в Keychain и подтверждает вход
+  по `user` в корневом загрузчике. При запуске сессия перепроверяется, истёкшая сбрасывается. Выход —
+  `POST /logout/`. Успешный вход с аккаунтом не выполнялся.
+- Публикация (`POST /posts/action {intent:"create", key, posts:[…]}`, `key` служит ключом идемпотентности),
+  фото (`POST /posts/upload`) и чаты (`/chat-api/conversations…`, `client_id` идемпотентен, заголовок
+  `X-Chat-User`) восстановлены по JS веб-клиента. Это внутренние cookie+CSRF-маршруты сайта, а не API,
+  и с тестовым аккаунтом они не проверялись.
 
 ## Возможности по сайтам
 
@@ -104,7 +112,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Лента статей без входа | ✅ `GET /blogs?sort=latest` | ✅ статьи внутри `for_you` (мало, не по времени) | Включено для обоих |
 | Пост и ответы | ✅ `GET /pikirler/{id}`, `/comments` (skip/take) | ✅ `{path}.data`, догрузка `/posts/list?source=replies` 🔎 | Включено |
 | Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер |
-| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | 🔎 Django-форма `/login/` | Teswirler: включено. Makalam: выключено |
+| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | ✅ форма и токен `/login/_.data`, 🔎 ответ action | Включено на обоих |
 | Вход через Google | ⛔ нет обмена кода для приложений | ⛔ то же | Показано понятное состояние |
 | Публикация pikir | 🔎 `POST /pikirler {content, images, poll, mentionedUserIds}` | 🔎 `POST /posts/action intent=create` | Teswirler: включено*. Makalam: выключено |
 | Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload`, до 6 файлов, ≤ 10 МБ | Как публикация |
@@ -115,6 +123,8 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Отправка ответа | ☑️ `POST /conversations/{id}/messages {content}` | 🔎 `POST …/messages {client_id, kind, text}` | Как список |
 | Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
 | Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
+| Список уведомлений | ☑️ `GET /notifications?skip&take` (бот), `GET /notifications/unread-count` ✅ существует (401 без входа) | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` в root-loader | Локальные уведомления, см. ниже |
+| Push на устройство | ⛔ нет регистрации device token | ⛔ только Web Push для браузера (`/notifications/push/`, VAPID) | Нет; вместо него проверки из приложения |
 
 \* Публикация в Teswirler использует тот же REST API и тот же токен, что и подтверждённые ботом эндпоинты.
 Сам вызов `POST /pikirler` с тестовым аккаунтом ещё не выполнялся, см. «Что осталось проверить».
@@ -141,6 +151,15 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
    перечитывает историю. Без ключа повтор может создать дубль, поэтому автоматически он не делается.
 3. Опубликованное ограничение длины pikir, например в ответе `/auth/me` или в конфиге.
 
+**Оба сайта: настоящие push-уведомления.** Сейчас ни один сайт не умеет отправлять push в iOS-приложение.
+Нужны:
+- эндпоинт регистрации устройства, например `POST /devices {apnsToken, platform: "ios", bundleId}` и `DELETE` при выходе;
+- отправка через APNs с ключом `.p8` аккаунта разработчика (team ID, key ID), на тех же событиях, что уже
+  создают уведомления на сайте. У Makalam это `/notifications/push/` для Web Push, у Teswirler — `/notifications`;
+- в приложении — capability Push Notifications и `registerForRemoteNotifications`.
+
+После этого локальные проверки можно оставить как запасной путь.
+
 ## Как сделаны требования
 
 - **Склейка лент** (`FeedMerger`). У каждого сайта своя позиция пагинации. Элемент показывается, только
@@ -151,9 +170,40 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   Упавший источник не держит ленту: показывается второй сайт и плашка «Makalam elýeterli däl» с кнопкой
   «Gaýtala», а после повтора посты вливаются по местам. Фильтр «Hemmesi / Makalam / Teswirler» учитывает
   только выбранные источники.
-  *Ограничение:* лента Makalam ранжированная, поэтому для неё гарантия «не пропустить более свежий пост»
-  невозможна без хронологического API. Поздно пришедший более новый пост Makalam вставляется на своё место
-  по времени.
+  *Ранжированная лента Makalam.* Её страницы перемешаны по датам: живая проверка показала, что на второй
+  странице есть посты новее, чем на первой. Поэтому Makalam не держит горизонт, пока у фильтра есть
+  хронологический источник: его граница ничего не говорит о следующих страницах, а ожидание делало ленту
+  медленной. Во вкладке Makalalar статьи Teswirler из-за этого ждали страниц Makalam, где статей почти нет.
+  Makalam догружается параллельно с Teswirler, когда его запас ниже 5 постов. Если пост Makalam пришёл поздно
+  и встал бы между строками, которые уже на экране, он не вставляется под пальцем. Он ждёт за плашкой
+  «Ýene N ýazgy»: нажатие прокручивает наверх и вливает такие посты по местам, pull-to-refresh тоже.
+  Строки на экране меняются только добавлением в конец. Гарантия «не пропустить более свежий пост» для
+  Makalam невозможна без хронологического API.
+- **Прокрутка без рывков.** Рывки у верха ленты давали три вещи. `LazyVStack` пересчитывал оценённую высоту
+  строк при обратной прокрутке и поправлял смещение. `scrollPosition(id:anchor: .top)` якорил верхний
+  пост и спорил с закреплённым заголовком и pull-to-refresh. Поздние посты Makalam вставлялись над видимыми.
+  Теперь лента — `List` (коллекция с реальными размерами ячеек), фильтр стоит над списком, якоря нет: вкладка
+  жива внутри `TabView`, поэтому позиция сохраняется и так. Картинки и сетка фото имеют фиксированную высоту
+  до загрузки, вложенный `LazyVGrid` убран.
+- **Скорость.** Каждый запрос к сайтам отвечает за 1–2 с (TTFB 0,7–1,4 с). Что сделано:
+  - верх обеих лент сохраняется на диск, при запуске он показывается сразу с пометкой «Täzelenýär…»,
+    пока грузятся первые страницы (`FeedSnapshotStore`, не старше 3 дней);
+  - Pikirler и Makalalar листают одну и ту же ленту Makalam, поэтому сырые страницы общие
+    (первая кэшируется на 15 с, остальные на 2 мин); вкладка Makalalar открывается за 0,4 с вместо ещё
+    одного запроса;
+  - ранжированный источник не тормозит хронологический и грузится параллельно;
+  - следующая страница запрашивается за 6 строк до конца;
+  - картинки: дисковый `URLCache` (400 МБ), уменьшение до размера на экране вне главного потока, кэш
+    декодированных картинок и один запрос на URL (`ImagePipeline` вместо `AsyncImage`).
+- **Уведомления.** Ни один сайт не отправляет push в iOS-приложения (таблица выше). Приложение само проверяет
+  каждый аккаунт, в который выполнен вход: раз в минуту, пока оно открыто, и в фоне через
+  `BGAppRefreshTask`, когда iOS выделит время. Обычно это раз в 15 минут и реже, а после принудительного
+  закрытия приложения не происходит. Teswirler: `GET /notifications`, по одному уведомлению на каждое новое
+  непрочитанное, тексты как у бота: «Täze halanma», «Täze teswir ýa-da jogap» и т. д. Makalam отдаёт только
+  счётчики, поэтому уведомление приходит, когда растёт `unreadCount`. Чаты обоих сайтов: когда растёт число
+  непрочитанных диалогов. Первая проверка после включения только запоминает текущее состояние, старое не
+  объявляется. Включается в «Hasaplar → Bildirişler»; нажатие открывает чат, сайт или ссылку уведомления.
+  Логика решения, что объявлять, вынесена в `ActivityPlanner` и покрыта тестами.
 - **Ýaz.** Первым идёт выбор сайта (сегменты Makalam/Teswirler). Затем активный аккаунт выбранного сайта
   или кнопка «… saýtyna gir», лимит, фото и поля. На кнопке написан адресат: «Teswirler saýtynda çap et» /
   «Опубликовать в Teswirler». Черновик хранится отдельно для каждого сайта (Application Support) и
@@ -173,17 +223,22 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Проверка | Как | Результат |
 | --- | --- | --- |
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
-| Синтаксис всех 30 Swift-файлов | `swiftc -parse` | OK |
+| Синтаксис всех 36 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **25/25 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **39/39 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
 | — сохранение черновика | `testDraftIsSavedPerSiteAndSurvivesReload` (текст, фото, ключ повтора; раздельно по сайтам) | ✅ |
 | — публикация на выбранный сайт | `testPublishGoesOnlyToTheSelectedSite`, `testLostResponseChecksForThePostBeforeRetry`, `testTextLimitIsCheckedPerSite` | ✅ |
 | — ответ в нужный диалог и статус по серверу | `testReplyGoesToTheConversationOfItsOwnSite`, `testChatStatusComesFromServerAnswer` | ✅ |
+| — вход Makalam | `testMakalamLoginLoader` (живой ответ `/login/_.data`), `testMakalamLoginFormFields`, `testMakalamLoginActionResults` | ✅ |
+| — ранжированная лента без рывков | `testRankedLateItemAboveScreenIsHeldUntilRevealed`, `testRankedSourceDoesNotHoldBackChronologicalOne`, `testLoadMoreFetchesRankedSourceInParallelWhenItsBufferIsLow` | ✅ |
+| — мгновенный старт | `testSnapshotIsShownUntilFirstPagesArrive` | ✅ |
+| — уведомления | `ActivityTests`: первая проверка ничего не объявляет, каждое новое — один раз, много — сворачиваются, сайты раздельно, разбор полей Teswirler и счётчиков Makalam | ✅ |
 | — разбор реальных ответов | `ParsingTests` на сохранённых фикстурах обоих сайтов | ✅ |
-| Живые запросы через клиенты приложения | `LiveCheck` | **Все проверки пройдены**: по 20 постов на странице у каждого сайта; страница 2 без пересечений; пост с ответами; статьи с разбором HTML (45 и 29 блоков); склеенная лента из 119 постов (Makalam 39, Teswirler 80) отсортирована и без дублей; запись без сессии отклоняется локально, а маршруты Makalam выключены |
+| Живые запросы через клиенты приложения | `LiveCheck` | **Все проверки пройдены**: по 20 постов на странице у каждого сайта; страница 2 без пересечений; пост с ответами; статьи с разбором HTML (45 и 29 блоков); склеенная лента из 119 постов (Makalam 39, Teswirler 80) отсортирована и без дублей; запись без сессии отклоняется локально, а маршруты Makalam выключены. Повтор после изменений: первые строки Pikirler за 1,2 с, Makalalar за 0,4 с (20 строк; раньше статьи ждали Makalam); за 4 догрузки 123 строки, 11 поздних постов Makalam ждут за плашкой; уведомления без входа не запрашиваются |
+| Задержки сайтов | `curl -w` по 3 раза | `makalam.com/_.data` 1,0–1,8 с, `api.teswirler.com/pikirler` 1,2–3,3 с, следующие страницы Makalam 1,3–2,2 с; страница 2 Makalam содержит посты новее страницы 1 |
 
 Вход и запись под аккаунтом не выполнялись. Тестовых аккаунтов в этой сессии не было, а входить
 под личными аккаунтами в production я не стал.
@@ -192,20 +247,27 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 25 тестов внутри app-хоста.
+2. `xcodebuild … test`: те же 39 тестов внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
    - открыть пост и статью обоих сайтов, проверить ссылки, картинки и «Paýlaş» (каноническая ссылка);
-   - во вкладке Ýaz начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться.
+   - во вкладке Ýaz начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться;
+   - прокрутка: быстро пролистать вниз на 5+ страниц и резко вернуться к самому верху, потянуть для обновления.
+     Рывков быть не должно; при появлении «Ýene N ýazgy» нажать её: список наверху, посты на местах;
+   - перезапуск: лента показывается сразу из сохранённой копии с «Täzelenýär…», затем обновляется без дублей;
+   - уведомления: «Hasaplar → Bildirişler», разрешить. Фоновую проверку можно вызвать на паузе отладчика:
+     `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.pirnazar.teswirim.refresh"]`. На реальном устройстве проверить с тестовым аккаунтом:
+     лайк или ответ с другого аккаунта → уведомление в течение минуты при открытом приложении.
 4. С **тестовым** аккаунтом Teswirler:
    - сначала `python Tools/probe_auth.py teswirler`: печатает только названия полей `/auth/me`,
      `/conversations`, `/messages`;
    - вход в приложении, публикация pikir с фото (ушла только в Teswirler, открылся новый пост);
    - режим «Network Link Conditioner → 100% Loss» во время отправки: проверка поиска поста;
    - ответ в диалог, статус ✓; одинаковый ник на Makalam не должен затрагиваться.
-5. С **тестовым** аккаунтом Makalam: `python Tools/probe_auth.py makalam`, затем DEBUG-переключатель и те же
-   сценарии. Если всё подтвердится, в `MakalamClient.init` поменять `.unverified` на `.available`
+5. С **тестовым** аккаунтом Makalam: вход в приложении (неверный пароль → «Giriş başartmady»; верный →
+   аккаунт в «Hasaplar», после перезапуска сессия сохраняется; выход). Затем `python Tools/probe_auth.py makalam`,
+   DEBUG-переключатель и сценарии публикации и чатов. Если всё подтвердится, в `MakalamClient.init` поменять `unverified` на `.available` для публикации, фото и чатов
    и обновить таблицу.
 6. Доступность: VoiceOver на карточках и Dynamic Type (тексты заданы фиксированным кеглем, как на makalam.com;
    при необходимости перевести на `relativeTo:`).

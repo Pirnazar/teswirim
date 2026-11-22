@@ -324,6 +324,57 @@ public actor TeswirlerClient: SiteClient {
         _ = try? await sendAuthorized(.json("POST", url, body: .object([:])))
     }
 
+    // MARK: - Notifications
+
+    /// `GET /notifications?skip&take` (used by the working Telegram bot) plus `/notifications/unread-count`
+    /// and the unread state of the first conversations page.
+    public func activity() async throws -> ActivitySummary {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let data = try await getData(path: "/notifications",
+                                     query: [.init(name: "skip", value: "0"), .init(name: "take", value: "20")], auth: true)
+        let recent = data.listItems.compactMap(Self.notification)
+        var unread: Int? = recent.filter { !$0.isRead }.count
+        if let count = try? await getData(path: "/notifications/unread-count", query: [], auth: true) {
+            unread = count.int ?? count.first("count", "unreadCount", "unread", "total")?.int ?? unread
+        }
+        let chats = try? await conversations(cursor: nil)
+        let unreadChats = chats.map { page in
+            page.conversations.filter { ($0.unreadCount ?? 0) > 0 || $0.hasUnread == true }.count
+        }
+        return ActivitySummary(site: .teswirler, unreadNotifications: unread, unreadChats: unreadChats, recent: recent)
+    }
+
+    static func notification(_ j: JSONValue) -> SiteNotification? {
+        guard let id = j["id"]?.text else { return nil }
+        let actors = j["actors"]?.array ?? (j["actor"].map { [$0] } ?? [])
+        let read = j["isRead"]?.bool ?? j["read"]?.bool ?? j["readAt"].map { !$0.isNull } ?? false
+        return SiteNotification(
+            site: .teswirler, id: id, type: j["type"]?.text ?? "OTHER",
+            actor: actors.first.map { author($0).displayName },
+            actorCount: max(1, j["actorCount"]?.int ?? actors.count),
+            text: j.first("message", "preview")?.text ?? j["blog"]?["title"]?.text,
+            createdAt: j["createdAt"]?.date, isRead: read, webURL: notificationURL(j))
+    }
+
+    /// Same targets as the bot's `notification_url`.
+    static func notificationURL(_ n: JSONValue) -> URL? {
+        let type = n["type"]?.text?.uppercased() ?? ""
+        var path = "/bildirisler"
+        if type == "MESSAGE" || type == "NEW_MESSAGE" {
+            path = "/sahsy-hat" + (n["conversationId"]?.text.map { "/" + $0.urlPathEscaped } ?? "")
+        } else if type.hasPrefix("DONATION") || type.hasPrefix("WITHDRAWAL") {
+            path = "/tolegler"
+        } else if type == "FOLLOW" {
+            let actors = n["actors"]?.array ?? (n["actor"].map { [$0] } ?? [])
+            if actors.count == 1, let username = actors[0]["username"]?.text { path = "/@" + username.urlPathEscaped }
+        } else if let slug = n["blog"]?["slug"]?.text {
+            path = "/" + slug.urlPathEscaped
+        } else if let teswir = n["teswirId"]?.text {
+            path = "/pikirler/" + teswir.urlPathEscaped
+        }
+        return URL(string: web.absoluteString + path)
+    }
+
     // MARK: - Transport
 
     private func getData(path: String, query: [URLQueryItem], auth: Bool) async throws -> JSONValue {

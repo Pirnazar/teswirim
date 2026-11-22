@@ -177,9 +177,7 @@ struct ArticleReaderView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let cover = shown.coverURL {
-                    AsyncImage(url: cover) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
-                    }
+                    RemoteImage(url: cover, points: 430)
                     .frame(height: 220)
                     .frame(maxWidth: .infinity)
                     .clipped()
@@ -301,9 +299,7 @@ struct ArticleBody: View {
             Text(Self.attributed(runs)).font(Theme.readerBody).lineSpacing(6).foregroundStyle(Theme.body)
         case .image(let url, let caption):
             VStack(alignment: .leading, spacing: 6) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { Theme.surface.frame(height: 200) }
-                }
+                InlineRemoteImage(url: url, points: 430)
                 .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 if let caption { Text(caption).font(.system(size: 13)).foregroundStyle(Theme.muted) }

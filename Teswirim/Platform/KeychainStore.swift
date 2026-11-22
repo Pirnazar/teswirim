@@ -6,7 +6,7 @@ import Security
 final class KeychainStore: SecretStore, @unchecked Sendable {
     private let service: String
 
-    init(service: String = (Bundle.main.bundleIdentifier ?? "com.teswirim.app") + ".sessions") {
+    init(service: String = (Bundle.main.bundleIdentifier ?? "dev.pirnazar.teswirim") + ".sessions") {
         self.service = service
     }
 

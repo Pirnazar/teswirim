@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Sign-in for exactly one site. The password is sent only to that site's API and never stored;
 /// the resulting tokens/cookies go to that site's own Keychain item.
@@ -115,6 +116,7 @@ struct AccountsView: View {
                         CapabilitySummary(caps: model.clients[site]!.capabilities)
                     }
                 }
+                NotificationsSection()
                 #if DEBUG
                 Section {
                     Toggle(L10n.t("dev.unverifiedMakalam"), isOn: $allowUnverifiedMakalam)
@@ -157,5 +159,49 @@ struct CapabilitySummary: View {
             }
             Text(L10n.t(key)).foregroundStyle(Theme.fg)
         }
+    }
+}
+
+/// On/off switch for notifications from both sites, with an honest note on how they arrive.
+struct NotificationsSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @State private var busy = false
+
+    var body: some View {
+        let service = model.notifications
+        Section {
+            Toggle(isOn: Binding(get: { service.enabled }, set: { on in
+                busy = true
+                Task {
+                    await service.setEnabled(on)
+                    busy = false
+                }
+            })) {
+                Text(L10n.t("notif.toggle"))
+            }
+            .disabled(busy)
+            if service.authorization == .denied {
+                Text(L10n.t("notif.denied")).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                Button(L10n.t("notif.openSettings")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            }
+            if service.enabled, model.account(.makalam) == nil, model.account(.teswirler) == nil {
+                Text(L10n.t("notif.signedOut")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            if service.enabled, let last = service.lastCheck {
+                Text(L10n.f("notif.lastCheck", last.formatted(date: .omitted, time: .shortened)))
+                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            if let error = service.lastError {
+                Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger)
+            }
+        } header: {
+            Text(L10n.t("notif.section"))
+        } footer: {
+            Text(L10n.t("notif.footer"))
+        }
+        .task { await service.refreshAuthorization() }
     }
 }

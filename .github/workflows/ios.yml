@@ -26,7 +26,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
   IOS_PROJECT: Teswirim.xcodeproj
   IOS_SCHEME: Teswirim
-  IOS_BUNDLE_ID: com.teswirim.app
+  IOS_BUNDLE_ID: dev.pirnazar.teswirim
 
 jobs:
   test:
