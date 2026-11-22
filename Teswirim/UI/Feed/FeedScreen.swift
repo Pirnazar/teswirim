@@ -18,7 +18,12 @@ struct FeedScreen: View {
                     ToolbarItem(placement: .principal) {
                         ScreenTitle(text: tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
                     }
-                    ToolbarItem(placement: .topBarLeading) { NotificationsBell() }
+                    ToolbarItem(placement: .topBarLeading) {
+                        HStack(spacing: 14) {
+                            NotificationsBell()
+                            SearchButton()
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
                 .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -39,6 +44,8 @@ struct RouteView: View {
         case .conversation(let conversation): ChatView(conversation: conversation)
         case .profile(let site, let username): ProfileView(site: site, username: username)
         case .notifications: NotificationsScreen()
+        case .search: SearchScreen()
+        case .tag(let tag): TagScreen(tag: tag)
         }
     }
 }
@@ -71,10 +78,6 @@ struct FeedList: View {
                         }
                         ForEach(items) { item in
                             FeedRow(item: item) { open(Route.open(item)) }
-                            .contextMenu {
-                                // Canonical public web link of the source site.
-                                ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
-                            }
                             .feedRow()
                             .onAppear {
                                 if prefetch.contains(item.key) { Task { await store.loadMore() } }
@@ -152,8 +155,20 @@ struct FeedRow: View {
     let open: () -> Void
 
     var body: some View {
+        let actions = model.postActions
+        let shown = actions.current(item)
+        if !actions.isRemoved(item) {
+            row(shown)
+                .contextMenu {
+                    ShareLink(item: shown.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                    PostMenuItems(item: shown)
+                }
+        }
+    }
+
+    private func row(_ shown: FeedItem) -> some View {
         VStack(spacing: 0) {
-            if item.kind == .article { ArticleRow(item: item) } else { PostRow(item: item) }
+            if shown.kind == .article { ArticleRow(item: shown) } else { PostRow(item: shown) }
             Hairline()
         }
         .contentShape(Rectangle())
@@ -165,6 +180,22 @@ struct FeedRow: View {
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
             Task { await model.prefetchArticle(item) }
+        }
+    }
+}
+
+/// "Edit" and "Delete" for my own posts, where the site allows them.
+struct PostMenuItems: View {
+    @Environment(AppModel.self) private var model
+    let item: FeedItem
+
+    var body: some View {
+        let actions = model.postActions
+        if actions.canEdit(item) {
+            Button { actions.editing = item } label: { Label(L10n.t("post.edit"), systemImage: "pencil") }
+        }
+        if actions.canDelete(item) {
+            Button(role: .destructive) { actions.confirmDelete = item } label: { Label(L10n.t("post.delete"), systemImage: "trash") }
         }
     }
 }
@@ -275,19 +306,47 @@ struct ArticleRow: View {
     }
 }
 
+/// Replies, like, repost and bookmark of a post. Like / repost / bookmark are buttons where the post's site
+/// offers them (Teswirler: like, bookmark; Makalam: like, repost); signed out, a tap asks to sign in there.
 struct CountersRow: View {
+    @Environment(AppModel.self) private var model
     let item: FeedItem
 
     var body: some View {
-        HStack(spacing: 20) {
+        let actions = model.postActions
+        let state = actions.state(item)
+        let caps = actions.caps(item.key.site)
+        HStack(spacing: 22) {
             if let replies = item.replyCount {
                 Label("\(replies)", systemImage: "bubble.right").accessibilityLabel(L10n.f("a11y.replies", replies))
             }
-            if let likes = item.likeCount {
+            if caps?.likes == true {
+                Button { Task { await actions.toggleLike(item) } } label: {
+                    Label("\(max(0, state.likeCount ?? 0))", systemImage: state.liked == true ? "heart.fill" : "heart")
+                        .foregroundStyle(state.liked == true ? Theme.danger : Theme.muted)
+                }
+                .accessibilityLabel(L10n.t(state.liked == true ? "action.unlike" : "action.like"))
+                .accessibilityValue(L10n.f("a11y.likes", state.likeCount ?? 0))
+            } else if let likes = state.likeCount {
                 Label("\(likes)", systemImage: "heart").accessibilityLabel(L10n.f("a11y.likes", likes))
             }
+            if caps?.reposts == true {
+                Button { Task { await actions.toggleRepost(item) } } label: {
+                    Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                        .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
+                }
+                .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
+            }
             Spacer(minLength: 0)
+            if caps?.bookmarks == true {
+                Button { Task { await actions.toggleSaved(item) } } label: {
+                    Image(systemName: state.saved == true ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(state.saved == true ? Theme.accent : Theme.muted)
+                }
+                .accessibilityLabel(L10n.t(state.saved == true ? "action.unsave" : "action.save"))
+            }
         }
+        .buttonStyle(.borderless)
         .labelStyle(CompactLabelStyle())
         .font(.system(size: 13))
         .foregroundStyle(Theme.muted)
@@ -337,6 +396,8 @@ struct RichText: View {
                 if onAccent { out[range].inlinePresentationIntent = .stronglyEmphasized }
                 if mention, let site,
                    let link = AppLink.profile(site, String(token.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
+                    out[range].link = link
+                } else if !mention, token.count > 1, let link = AppLink.tag(Hashtag.slug(token)) {
                     out[range].link = link
                 }
             }

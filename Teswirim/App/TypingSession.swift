@@ -1,13 +1,18 @@
 import Foundation
 import Observation
 
-/// "…typing" for one open Makalam chat: a Centrifugo WebSocket subscribed to `typing:{conversation}`, the same
-/// channel the site's chat uses. Shows the other side's typing for a few seconds after each signal and sends my
-/// own (at most every 3 seconds while I type). Any failure just leaves the line hidden.
+/// Realtime for one open Makalam chat over the site's Centrifugo WebSocket:
+/// - `typing:{conversation}` for "…typing" (shown a few seconds after each signal; mine sent at most every 3 s);
+/// - my personal channel `chat:user#{id}`: every publication there (new message, read, reaction) calls
+///   `onActivity`, so the chat refreshes at once instead of waiting for the next poll.
+/// Any failure just leaves the chat on polling.
 @MainActor
 @Observable
 final class TypingSession {
     private(set) var peerTyping = false
+    /// True once the personal channel is subscribed (the chat then polls rarely).
+    private(set) var live = false
+    var onActivity: (() -> Void)?
 
     private let client: SiteClient
     private let conversation: ConversationKey
@@ -39,6 +44,8 @@ final class TypingSession {
             try await socket.send(.string(Centrifugo.connect(id: takeID(), token: credentials.connectionToken)))
             try await socket.send(.string(Centrifugo.subscribe(id: takeID(), channel: credentials.channel,
                                                                token: credentials.channelToken)))
+            try await socket.send(.string(Centrifugo.subscribe(id: takeID(), channel: Centrifugo.userChannel(credentials.myUserID))))
+            live = true
         } catch {
             stop()
             return
@@ -52,6 +59,7 @@ final class TypingSession {
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         peerTyping = false
+        live = false
     }
 
     /// Called on every text change of the composer.
@@ -94,13 +102,18 @@ final class TypingSession {
                     if let user, user == credentials?.myUserID { continue }
                     if user == nil, Date().timeIntervalSince(lastPublish) < 1.5 { continue }
                     showPeerTyping()
-                case .reply, .other:
+                case .publication(let channel):
+                    if channel == Centrifugo.userChannel(credentials?.myUserID ?? "") { onActivity?() }
+                case .reply(_, let error):
+                    if error != nil, live { live = false } // a refused subscription: keep polling
+                case .other:
                     break
                 }
             }
         }
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        live = false
     }
 
     private func showPeerTyping() {

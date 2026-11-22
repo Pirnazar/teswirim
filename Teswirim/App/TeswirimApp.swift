@@ -69,6 +69,7 @@ struct RootView: View {
         .sheet(item: $model.browser) { link in
             SafariView(url: link.url).ignoresSafeArea()
         }
+        .modifier(PostActionDialogs(actions: model.postActions))
     }
 }
 
@@ -90,5 +91,29 @@ struct ScreenTitle: View {
     let text: String
     var body: some View {
         Text(text).font(.system(size: 20, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.fg)
+    }
+}
+
+/// Delete confirmation, the edit sheet and action errors for posts, shown over every tab.
+private struct PostActionDialogs: ViewModifier {
+    @Bindable var actions: PostActions
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(L10n.t("post.deleteConfirm"),
+                                isPresented: Binding(get: { actions.confirmDelete != nil }, set: { if !$0 { actions.confirmDelete = nil } }),
+                                titleVisibility: .visible) {
+                Button(L10n.t("post.delete"), role: .destructive) {
+                    if let item = actions.confirmDelete { Task { await actions.delete(item) } }
+                    actions.confirmDelete = nil
+                }
+                Button(L10n.t("action.cancel"), role: .cancel) { actions.confirmDelete = nil }
+            }
+            .sheet(item: $actions.editing) { item in EditPostSheet(item: item) }
+            .alert(L10n.t("chat.actionFailed"), isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
+                Button("OK", role: .cancel) { actions.error = nil }
+            } message: {
+                Text(actions.error ?? "")
+            }
     }
 }

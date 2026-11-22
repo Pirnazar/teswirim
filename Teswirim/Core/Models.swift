@@ -56,6 +56,8 @@ public struct MediaImage: Hashable, Codable, Sendable {
     public var kind: MediaKind?
     /// Smaller rendition for feed tiles (Makalam `small.url`).
     public var thumbURL: URL?
+    /// Length of a voice message, in milliseconds.
+    public var durationMs: Int?
     public init(url: URL, width: Int? = nil, height: Int? = nil, alt: String? = nil,
                 kind: MediaKind? = nil, thumbURL: URL? = nil) {
         self.url = url; self.width = width; self.height = height; self.alt = alt
@@ -102,6 +104,14 @@ public struct FeedItem: Identifiable, Hashable, Codable, Sendable {
     public var poll: Poll?
     public var link: LinkPreview?
     public var match: MatchCard?
+    /// My state on the post (nil when the site did not say, e.g. signed out).
+    public var likedByMe: Bool?
+    public var repostedByMe: Bool?
+    public var savedByMe: Bool?
+    public var repostCount: Int?
+    /// The site allows me to edit / delete it (Makalam `can_edit`, `can_delete`; Teswirler: my own post).
+    public var canEdit: Bool?
+    public var canDelete: Bool?
 
     public init(key: ItemKey, kind: ContentKind, author: Author, publishedAt: Date, text: String,
                 title: String? = nil, coverURL: URL? = nil, images: [MediaImage] = [],
@@ -214,6 +224,18 @@ public struct SiteCapabilities: Sendable {
     public var chatPhotos = false
     public var chatReplies = false
     public var chatMaxPhotos = 0
+    /// Actions on posts and profiles the site offers.
+    public var likes = false
+    public var reposts = false
+    public var bookmarks = false
+    public var follow = false
+    public var pollVoting = false
+    public var editPosts = false
+    public var deletePosts = false
+    public var search = false
+    /// Chat message requests (accept / decline) and starting a chat from people search.
+    public var chatRequests = false
+    public var chatPeopleSearch = false
     /// Chat accepts videos (Teswirler: one mp4/mov up to `chatMaxVideoBytes`).
     public var chatVideos = false
     public var chatMaxVideoBytes: Int?

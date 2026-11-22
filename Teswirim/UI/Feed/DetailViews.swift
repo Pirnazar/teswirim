@@ -4,6 +4,7 @@ import SwiftUI
 struct PostDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.dismiss) private var dismiss
     let item: FeedItem
 
     @State private var post: FeedItem?
@@ -17,7 +18,7 @@ struct PostDetailView: View {
     private var client: SiteClient? { model.clients[item.key.site] }
 
     var body: some View {
-        let shown = post ?? item
+        let shown = model.postActions.current(post ?? item)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if shown.isLinkStub && post == nil {
@@ -63,7 +64,14 @@ struct PostDetailView: View {
                 ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
+            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { PostMenuItems(item: shown) } label: { Image(systemName: "ellipsis.circle") }
+                        .accessibilityLabel(L10n.t("post.more"))
+                }
+            }
         }
+        .onChange(of: model.postActions.isRemoved(item)) { _, gone in if gone { dismiss() } }
         .refreshable { await load() }
         .task { if post == nil { await load() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {

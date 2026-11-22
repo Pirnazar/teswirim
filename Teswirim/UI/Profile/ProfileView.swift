@@ -57,9 +57,6 @@ struct ProfileView: View {
                     }
                     ForEach(items) { item in
                         FeedRow(item: item) { openRoute(Route.open(item)) }
-                            .contextMenu {
-                                ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
-                            }
                             .feedRow()
                             .onAppear { if item.key == items.last?.key { Task { await loadItems(reset: false) } } }
                     }
@@ -173,6 +170,7 @@ struct ProfileView: View {
 
 private struct ProfileHeader: View {
     @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model
     let profile: Profile
     let canMessage: Bool
     let startingChat: Bool
@@ -221,6 +219,14 @@ private struct ProfileHeader: View {
                 }
                 counters.padding(.top, 2)
                 HStack(spacing: 10) {
+                    if showFollow {
+                        let state = model.postActions.followState(profile) ?? .none
+                        Button { Task { await model.postActions.toggleFollow(profile) } } label: {
+                            Text(L10n.t(state == .following ? "profile.following.button"
+                                        : state == .requested ? "profile.requested" : "profile.follow"))
+                        }
+                        .buttonStyle(PillButtonStyle(kind: state == .none ? .primary : .secondary))
+                    }
                     if canMessage {
                         Button(action: message) {
                             HStack(spacing: 6) {
@@ -242,6 +248,12 @@ private struct ProfileHeader: View {
             .padding(.horizontal, Theme.Metrics.rowPadding)
             .padding(.bottom, 12)
         }
+    }
+
+    /// Not on my own profile; signed out, the button asks to sign in on that site.
+    private var showFollow: Bool {
+        guard model.postActions.caps(profile.site)?.follow == true else { return false }
+        return model.account(profile.site)?.username.lowercased() != profile.username.lowercased()
     }
 
     private var counters: some View {

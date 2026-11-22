@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChatsScreen: View {
     @Environment(AppModel.self) private var model
+    @State private var showNewChat = false
 
     var body: some View {
         @Bindable var router = model.router(.hatlar)
@@ -11,11 +12,18 @@ struct ChatsScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .principal) { ScreenTitle(text: L10n.t("tab.hatlar")) }
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showNewChat = true } label: { Image(systemName: "square.and.pencil") }
+                            .accessibilityLabel(L10n.t("chat.new"))
+                    }
                     ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
         .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
+        .sheet(isPresented: $showNewChat) {
+            NewChatSheet { conversation in router.path.append(.conversation(conversation)) }
+        }
     }
 }
 
@@ -117,6 +125,11 @@ struct ConversationRow: View {
                     Text(conversation.title).font(.system(size: 15, weight: unread ? .bold : .semibold))
                         .foregroundStyle(Theme.fg).lineLimit(1)
                     SourceBadge(site: conversation.key.site)
+                    if conversation.isRequest {
+                        Text(L10n.t("chat.request.badge")).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warn)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.warn.opacity(0.14), in: Capsule())
+                    }
                     Spacer(minLength: 0)
                     if let date = conversation.lastMessageAt {
                         Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(unread ? Theme.accent : Theme.muted)

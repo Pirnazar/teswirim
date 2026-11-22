@@ -3,6 +3,8 @@ import Foundation
 /// Image or video attached to a post or a chat message.
 public enum MediaKind: String, Codable, Hashable, Sendable {
     case image, video
+    /// Voice message (Makalam chat `kind: voice`)
+    case audio
 }
 
 /// A post quoted inside another post (Makalam `post.quote`).
@@ -132,6 +134,8 @@ public struct Profile: Hashable, Sendable {
     public var conversationID: String?
     /// The site allows starting a conversation (Makalam `privacy.can_message`).
     public var canMessage: Bool
+    /// Whether I follow this user (nil when signed out or unknown).
+    public var followState: FollowState?
     public var tabs: [ProfileTab]
     public var webURL: URL
     /// First page of the default tab when the profile request already carries it (Makalam).
@@ -193,6 +197,8 @@ public enum SiteLink: Equatable, Sendable {
     case profile(Site, String)
     case post(FeedItem)
     case article(FeedItem)
+    /// Hashtag page (`makalam.com/tags/{tag}/`, `teswirler.com/hashtag/{tag}`), shown for both sites.
+    case tag(String)
 
     /// Pages of the sites that are not posts or articles (opened in the browser).
     static let teswirlerReserved: Set<String> = [
@@ -210,6 +216,9 @@ public enum SiteLink: Equatable, Sendable {
         else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
         guard let first = parts.first else { return nil }
+        if parts.count == 2, (site == .makalam && first == "tags") || (site == .teswirler && first == "hashtag") {
+            return .tag(parts[1].removingPercentEncoding ?? parts[1])
+        }
         if first.hasPrefix("@"), first.count > 1 {
             let username = String(first.dropFirst())
             if site == .makalam, parts.count == 3, parts[1] == "post", Int(parts[2]) != nil {

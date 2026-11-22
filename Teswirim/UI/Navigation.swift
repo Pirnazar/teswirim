@@ -26,7 +26,19 @@ enum AppLink {
         return c.url
     }
 
+    static func tag(_ tag: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = "tag"
+        c.path = "/" + String(tag.drop { $0 == "#" })
+        return c.url
+    }
+
     static func route(for url: URL) -> Route? {
+        if url.scheme == scheme, url.host == "tag" {
+            let tag = String(url.path.dropFirst())
+            return tag.isEmpty ? nil : .tag(tag)
+        }
         guard url.scheme == scheme, url.host == "profile" else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
         guard parts.count == 2, let site = Site(rawValue: parts[0]) else { return nil }
@@ -39,6 +51,7 @@ enum AppLink {
         case .profile(let site, let username): return .profile(site, username)
         case .post(let item): return .post(item)
         case .article(let item): return .article(item)
+        case .tag(let tag): return .tag(tag)
         case nil: return nil
         }
     }

@@ -34,6 +34,10 @@ struct ChatView: View {
         VStack(spacing: 0) {
             header
             Hairline()
+            if isPendingRequest {
+                requestBanner
+                Hairline()
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -97,6 +101,7 @@ struct ChatView: View {
         .task {
             if let client, caps?.chatTyping == true, model.account(site) != nil {
                 let session = TypingSession(client: client, conversation: conversation.key)
+                session.onActivity = { Task { await refreshLatest() } }
                 typing = session
                 Task { await session.start() }
             }
@@ -108,13 +113,56 @@ struct ChatView: View {
             // Lightweight polling while the chat is open (neither site exposes a documented push channel).
             while !Task.isCancelled {
                 // Neither site offers the app a realtime channel; a short poll keeps new messages and read ticks fresh.
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                // With the realtime channel up, polling is only a safety net.
+                try? await Task.sleep(nanoseconds: typing?.live == true ? 20_000_000_000 : 5_000_000_000)
                 if !Task.isCancelled { await refreshLatest() }
             }
         }
     }
 
     private var isGroup: Bool { conversation.peer == nil }
+
+    @State private var requestAnswered = false
+    @State private var answering = false
+
+    private var isPendingRequest: Bool {
+        conversation.isRequest && !requestAnswered && (caps?.chatRequests ?? false) && model.account(site) != nil
+    }
+
+    /// Message request (Makalam `requests` folder): accept moves it to the chats, decline removes it.
+    private var requestBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("chat.request.title")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+            Text(L10n.f("chat.request.text", conversation.peer?.displayName ?? conversation.title))
+                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+            HStack(spacing: 10) {
+                Button(L10n.t("chat.request.accept")) { Task { await answerRequest(true) } }
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+                Button(L10n.t("chat.request.decline"), role: .destructive) { Task { await answerRequest(false) } }
+                    .buttonStyle(PillButtonStyle(kind: .secondary))
+            }
+            .disabled(answering)
+        }
+        .padding(Theme.Metrics.rowPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface)
+    }
+
+    @Environment(\.dismiss) private var dismissChat
+
+    private func answerRequest(_ accept: Bool) async {
+        guard let client else { return }
+        answering = true
+        defer { answering = false }
+        do {
+            try await client.answerRequest(conversation.key, accept: accept)
+            requestAnswered = true
+            await model.chats.reload(site, signedIn: true)
+            if !accept { dismissChat() }
+        } catch {
+            actionError = APIError.from(error).userMessage
+        }
+    }
 
     /// Date chip above the first message of each day.
     private func dayLabel(at index: Int) -> String? {
@@ -493,11 +541,15 @@ struct MessageBubble: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             if !message.attachments.isEmpty {
-                ForEach(Array(message.attachments.enumerated()), id: \.offset) { index, media in
+                let visual = message.attachments.filter { $0.kind != .audio }
+                ForEach(Array(message.attachments.filter { $0.kind == .audio }.enumerated()), id: \.offset) { _, voice in
+                    VoiceNoteView(url: voice.url, durationMs: voice.durationMs, onAccent: message.isMine)
+                }
+                ForEach(Array(visual.enumerated()), id: \.offset) { index, media in
                     MediaTile(media: media, points: 240)
                         .frame(width: 220, height: media.isVideo ? 140 : 220 / (media.aspectRatio ?? 1).clamped(0.6, 1.8))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .onTapGesture { model.showMedia(message.attachments, at: index) }
+                        .onTapGesture { model.showMedia(visual, at: index) }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityLabel(media.isVideo ? L10n.t("a11y.video") : L10n.t("a11y.image"))
                 }
