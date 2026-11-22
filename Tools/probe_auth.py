@@ -91,11 +91,16 @@ def makalam():
         return
     ident = input("Makalam username (test account): ").strip()
     pw = getpass.getpass("Password (hidden): ")
-    form = urllib.parse.urlencode({"csrfmiddlewaretoken": csrf, "username": ident, "password": pw, "next": "/"}).encode()
+    # Same fields and route action as the app (`website` is the empty bot honeypot of the web form).
+    form = urllib.parse.urlencode({"csrfmiddlewaretoken": csrf, "website": "", "username": ident, "password": pw}).encode()
     del pw
-    status, _ = call(op, base + "/login/", data=form, headers={
-        "Content-Type": "application/x-www-form-urlencoded", "Origin": base, "Referer": base + "/login/", "X-CSRFToken": csrf})
-    print("POST /login/:", status, "| session cookie:", "present" if any(c.name == "sessionid" for c in jar) else "missing")
+    status, body = call(op, base + "/login/_.data", data=form, headers={
+        "Content-Type": "application/x-www-form-urlencoded", "Accept": "text/x-script",
+        "Origin": base, "Referer": base + "/login/", "X-CSRFToken": csrf})
+    text = body.decode("utf-8", "replace")
+    print("POST /login/_.data:", status, "| redirect:", "SingleFetchRedirect" in text,
+          "| wrongLogin:", '"wrongLogin",true' in text,
+          "| session cookie:", "present" if any(c.name == "sessionid" for c in jar) else "missing")
     status, body = call(op, base + "/_.data", headers={"Accept": "text/x-script"})
     print(f"\n== GET /_.data: HTTP {status} — signed in:", '"user",{' in body.decode("utf-8", "replace") or '"username"' in body.decode("utf-8", "replace"))
     show("GET /chat-api/conversations", *call(op, base + "/chat-api/conversations", headers={"Accept": "application/json"}))

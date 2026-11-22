@@ -78,6 +78,34 @@ final class ParsingTests: XCTestCase {
         }
     }
 
+    /// `GET /login/_.data` captured live (CSRF token value replaced).
+    func testMakalamLoginLoader() throws {
+        let root = try TurboStream.decode(fixture("makalam-login.data"))
+        XCTAssertEqual(TurboStream.routeData(root, route: "routes/login")?["csrfToken"]?.string, "FIXTURE_CSRF_TOKEN")
+        XCTAssertEqual(TurboStream.routeData(root, route: "routes/login")?["google"]?.bool, true)
+        XCTAssertEqual(TurboStream.routeData(root, route: "root")?["user"]?.isNull, true) // anonymous
+    }
+
+    func testMakalamLoginFormFields() {
+        let body = String(decoding: MakalamClient.loginForm(token: "t0k", username: "ata", password: "p&ss word"), as: UTF8.self)
+        XCTAssertEqual(body, "csrfmiddlewaretoken=t0k&website=&username=ata&password=p%26ss+word")
+    }
+
+    func testMakalamLoginActionResults() {
+        // Action data shape from the `routes/login` module: {errors, wrongLogin, username, stamp, limit}.
+        let wrong = #"[{"_1":2,"_3":4,"_5":6},"errors",{"_7":8},"wrongLogin",true,"username","ata","__all__",[9],"Nädogry"]"#
+        XCTAssertEqual(MakalamClient.loginFailure(status: 200, body: Data(wrong.utf8)),
+                       .http(status: 401, message: L10n.t("login.failed")))
+
+        let field = #"[{"_1":2,"_3":4},"errors",{"_5":6},"wrongLogin",false,"username",[7],"Bu meýdan hökmany"]"#
+        XCTAssertEqual(MakalamClient.loginFailure(status: 200, body: Data(field.utf8)),
+                       .http(status: 400, message: "Bu meýdan hökmany"))
+
+        let redirect = #"[["SingleFetchRedirect",1],{"_2":3,"_4":5},"redirect","/","status",302]"#
+        XCTAssertNil(MakalamClient.loginFailure(status: 202, body: Data(redirect.utf8)))
+        XCTAssertEqual(MakalamClient.loginFailure(status: 403, body: Data()), .http(status: 403, message: nil))
+    }
+
     func testMakalamDataPaths() {
         XCTAssertEqual(MakalamClient.dataPath(for: "/"), "/_.data")
         XCTAssertEqual(MakalamClient.dataPath(for: "/@ata/post/1"), "/@ata/post/1.data")

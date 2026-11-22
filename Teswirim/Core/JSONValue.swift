@@ -117,6 +117,24 @@ public enum JSONValue: Hashable, Sendable {
         return (first("items", "results", "data")?.array) ?? []
     }
 
+    /// Depth-first search for the first object that has at least one of `keys`
+    /// (used where a response wraps its payload in a shape that is not fixed, e.g. route action data).
+    public func findObject(containing keys: [String]) -> JSONValue? {
+        switch self {
+        case .object(let o):
+            if keys.contains(where: { o[$0] != nil }) { return self }
+            for key in o.keys.sorted() {
+                if let found = o[key]?.findObject(containing: keys) { return found }
+            }
+            return nil
+        case .array(let a):
+            for v in a { if let found = v.findObject(containing: keys) { return found } }
+            return nil
+        default:
+            return nil
+        }
+    }
+
     public func serialized() -> Data {
         (try? JSONSerialization.data(withJSONObject: toAny(), options: [.fragmentsAllowed])) ?? Data()
     }

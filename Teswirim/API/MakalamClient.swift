@@ -13,10 +13,13 @@ import FoundationNetworking
 ///  - `GET /_.data` (home `for_you` feed, first page) and `GET /feed/page/?source=for_you&cursor=` (next pages);
 ///  - `GET {post.path}.data` (post + replies), `GET {article.path}_.data` (article HTML + discussion).
 ///
-/// Sign-in (`POST /login/` Django form), publishing (`POST /posts/action {intent:create, key}`), photo upload
-/// (`POST /posts/upload`) and chats (`/chat-api/*`) were reconstructed from the web client but not exercised
-/// with a test account. They are cookie + CSRF web routes rather than an API, so they stay disabled unless
-/// `allowUnverifiedWrites` is set (DEBUG verification switch in the app).
+/// Sign-in posts the web sign-in form to the `routes/login` action (fields and response shape checked
+/// against the live page and its route module) and keeps the Django cookie session in Keychain.
+///
+/// Publishing (`POST /posts/action {intent:create, key}`), photo upload (`POST /posts/upload`) and chats
+/// (`/chat-api/*`) were reconstructed from the web client but not exercised with a test account. They are
+/// cookie + CSRF web routes rather than an API, so they stay disabled unless `allowUnverifiedWrites` is set
+/// (DEBUG verification switch in the app).
 public actor MakalamClient: SiteClient {
     public nonisolated let site: Site = .makalam
     public nonisolated let capabilities: SiteCapabilities
@@ -33,7 +36,7 @@ public actor MakalamClient: SiteClient {
         self.allowUnverifiedWrites = allowUnverifiedWrites
         let unverified: CapabilityStatus = allowUnverifiedWrites ? .available : .unverified("caps.makalam.unverified")
         self.capabilities = SiteCapabilities(
-            login: unverified,
+            login: .available,
             googleLogin: .unavailable("caps.makalam.google"),
             publish: unverified,
             photos: unverified,
@@ -184,37 +187,87 @@ public actor MakalamClient: SiteClient {
                        replyToUsername: post["reply_to"]?["username"]?.text)
     }
 
-    // MARK: - Session (unverified web form flow)
+    // MARK: - Session (Django cookie session via the `routes/login` form)
 
-    public func restoredAccount() async -> Account? { allowUnverifiedWrites ? session.account : nil }
+    /// Set once the stored cookie session has been checked against the server in this launch.
+    private var sessionChecked = false
+
+    /// Returns the stored account after asking the root loader whether the cookie session is still alive.
+    /// An expired session is dropped; a network failure keeps the stored account (offline start).
+    public func restoredAccount() async -> Account? {
+        guard session.account != nil else { return nil }
+        if !sessionChecked {
+            do {
+                if let account = try await currentAccount() {
+                    session.account = account
+                    persist()
+                } else {
+                    http.clearCookies()
+                    session = StoredSession()
+                    vault.clear()
+                }
+                sessionChecked = true
+            } catch {
+                // Keep the stored account; the next launch checks again.
+            }
+        }
+        return session.account
+    }
 
     private func requireWrites() throws {
         guard allowUnverifiedWrites else { throw APIError.notSupported("caps.makalam.unverified") }
     }
 
+    /// Mirrors the web sign-in form (`/login/`, React Router route `routes/login`, checked live):
+    /// `csrfmiddlewaretoken`, the empty `website` honeypot from `bot-fields`, `username`, `password`.
+    /// The action answers `{errors, wrongLogin, username, stamp, limit}` on failure and a redirect on success;
+    /// success is confirmed by the root loader returning `user`.
     public func signIn(identifier: String, password: String) async throws -> Account {
-        try requireWrites()
         http.clearCookies()
         session = StoredSession()
-        // 1. Obtain Django's csrftoken cookie.
-        _ = try await http.send(.get(Self.base.appendingPathComponent("login/"), accept: "text/html"))
-        guard let csrf = http.cookieValue("csrftoken", for: Self.base) else { throw APIError.decoding("csrftoken") }
-        // 2. Submit the same form the web page posts.
-        var r = URLRequest(url: Self.base.appendingPathComponent("login/"))
+        sessionChecked = false
+        // 1. Login route loader: sets the `csrftoken` cookie and returns the form token.
+        let page = try await loader("/login/")
+        guard let token = TurboStream.routeData(page, route: "routes/login")?["csrfToken"]?.text
+                ?? http.cookieValue("csrftoken", for: Self.base) else { throw APIError.decoding("csrftoken") }
+        // 2. Submit the same fields the web form posts, to the same route action.
+        var r = URLRequest(url: URL(string: Self.base.absoluteString + Self.dataPath(for: "/login/"))!)
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.setValue("text/html", forHTTPHeaderField: "Accept")
-        addCSRF(&r, token: csrf, referer: "/login/")
-        let fields = ["csrfmiddlewaretoken": csrf, "username": identifier, "password": password, "next": "/"]
-        r.httpBody = fields.map { "\($0.key.formEncoded)=\($0.value.formEncoded)" }.joined(separator: "&").data(using: .utf8)
-        _ = try await http.send(r)
+        r.setValue("text/x-script", forHTTPHeaderField: "Accept")
+        addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/login/")
+        r.httpBody = Self.loginForm(token: token, username: identifier, password: password)
+        let result = try await http.send(r)
+        if let failure = Self.loginFailure(status: result.status, body: result.data) { throw failure }
         // 3. The root loader reports the signed-in user.
         guard let account = try await currentAccount() else {
             throw APIError.http(status: 401, message: L10n.t("login.failed"))
         }
         session.account = account
+        sessionChecked = true
         persist()
         return account
+    }
+
+    static func loginForm(token: String, username: String, password: String) -> Data {
+        let fields: [(String, String)] = [("csrfmiddlewaretoken", token), ("website", ""),
+                                          ("username", username), ("password", password)]
+        return fields.map { "\($0.0.formEncoded)=\($0.1.formEncoded)" }.joined(separator: "&").data(using: .utf8)!
+    }
+
+    /// Error from the login action response, or nil when it did not report one (redirect / unknown shape).
+    static func loginFailure(status: Int, body: Data) -> APIError? {
+        if status == 403 { return .http(status: 403, message: nil) }      // CSRF / origin rejected
+        if status == 429 { return .http(status: 429, message: nil) }
+        guard (200..<300).contains(status) || status == 202 else { return .http(status: status, message: nil) }
+        guard let root = try? TurboStream.decode(body),
+              let result = root.findObject(containing: ["wrongLogin", "errors"]) else { return nil }
+        if result["wrongLogin"]?.bool == true { return .http(status: 401, message: L10n.t("login.failed")) }
+        if let errors = result["errors"]?.object {
+            let first = errors.values.lazy.compactMap { $0.array?.first?.text ?? $0.text }.first
+            return .http(status: 400, message: first ?? L10n.t("login.failed"))
+        }
+        return nil
     }
 
     private func currentAccount() async throws -> Account? {

@@ -88,10 +88,17 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   Отдельного публичного списка статей нет (поиск требует запроса), поэтому статьи Makalam берутся из той же
   ленты `for_you`, и их там немного.
 - Пост и ответы: `GET {path}.data`. Статья (HTML `content`) вместе с обсуждением: `GET {article.path}_.data`.
-- Вход (`POST /login/`, Django-форма с CSRF), публикация (`POST /posts/action {intent:"create", key, posts:[…]}`,
-  `key` служит ключом идемпотентности), фото (`POST /posts/upload`) и чаты (`/chat-api/conversations…`,
-  `client_id` идемпотентен, заголовок `X-Chat-User`) восстановлены по JS веб-клиента. Это внутренние
-  cookie+CSRF-маршруты сайта, а не API, и с тестовым аккаунтом они не проверялись.
+- Вход: форма страницы `/login/` (маршрут React Router `routes/login`). Живым запросом проверено, что
+  `GET /login/_.data` ставит cookie `csrftoken` и отдаёт `csrfToken`, а форма отправляет поля
+  `csrfmiddlewaretoken`, пустую ловушку для ботов `website`, `username` и `password`. По модулю маршрута
+  ответ при ошибке — `{errors, wrongLogin, username, stamp, limit}`, при успехе — редирект. Приложение
+  отправляет форму в `POST /login/_.data`, сохраняет cookie-сессию Django в Keychain и подтверждает вход
+  по `user` в корневом загрузчике. При запуске сессия перепроверяется, истёкшая сбрасывается. Выход —
+  `POST /logout/`. Успешный вход с аккаунтом не выполнялся.
+- Публикация (`POST /posts/action {intent:"create", key, posts:[…]}`, `key` служит ключом идемпотентности),
+  фото (`POST /posts/upload`) и чаты (`/chat-api/conversations…`, `client_id` идемпотентен, заголовок
+  `X-Chat-User`) восстановлены по JS веб-клиента. Это внутренние cookie+CSRF-маршруты сайта, а не API,
+  и с тестовым аккаунтом они не проверялись.
 
 ## Возможности по сайтам
 
@@ -104,7 +111,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Лента статей без входа | ✅ `GET /blogs?sort=latest` | ✅ статьи внутри `for_you` (мало, не по времени) | Включено для обоих |
 | Пост и ответы | ✅ `GET /pikirler/{id}`, `/comments` (skip/take) | ✅ `{path}.data`, догрузка `/posts/list?source=replies` 🔎 | Включено |
 | Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер |
-| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | 🔎 Django-форма `/login/` | Teswirler: включено. Makalam: выключено |
+| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | ✅ форма и токен `/login/_.data`, 🔎 ответ action | Включено на обоих |
 | Вход через Google | ⛔ нет обмена кода для приложений | ⛔ то же | Показано понятное состояние |
 | Публикация pikir | 🔎 `POST /pikirler {content, images, poll, mentionedUserIds}` | 🔎 `POST /posts/action intent=create` | Teswirler: включено*. Makalam: выключено |
 | Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload`, до 6 файлов, ≤ 10 МБ | Как публикация |
@@ -175,13 +182,14 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
 | Синтаксис всех 30 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **25/25 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **28/28 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
 | — сохранение черновика | `testDraftIsSavedPerSiteAndSurvivesReload` (текст, фото, ключ повтора; раздельно по сайтам) | ✅ |
 | — публикация на выбранный сайт | `testPublishGoesOnlyToTheSelectedSite`, `testLostResponseChecksForThePostBeforeRetry`, `testTextLimitIsCheckedPerSite` | ✅ |
 | — ответ в нужный диалог и статус по серверу | `testReplyGoesToTheConversationOfItsOwnSite`, `testChatStatusComesFromServerAnswer` | ✅ |
+| — вход Makalam | `testMakalamLoginLoader` (живой ответ `/login/_.data`), `testMakalamLoginFormFields`, `testMakalamLoginActionResults` | ✅ |
 | — разбор реальных ответов | `ParsingTests` на сохранённых фикстурах обоих сайтов | ✅ |
 | Живые запросы через клиенты приложения | `LiveCheck` | **Все проверки пройдены**: по 20 постов на странице у каждого сайта; страница 2 без пересечений; пост с ответами; статьи с разбором HTML (45 и 29 блоков); склеенная лента из 119 постов (Makalam 39, Teswirler 80) отсортирована и без дублей; запись без сессии отклоняется локально, а маршруты Makalam выключены |
 
@@ -192,7 +200,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 25 тестов внутри app-хоста.
+2. `xcodebuild … test`: те же 28 тестов внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
@@ -204,8 +212,9 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
    - вход в приложении, публикация pikir с фото (ушла только в Teswirler, открылся новый пост);
    - режим «Network Link Conditioner → 100% Loss» во время отправки: проверка поиска поста;
    - ответ в диалог, статус ✓; одинаковый ник на Makalam не должен затрагиваться.
-5. С **тестовым** аккаунтом Makalam: `python Tools/probe_auth.py makalam`, затем DEBUG-переключатель и те же
-   сценарии. Если всё подтвердится, в `MakalamClient.init` поменять `.unverified` на `.available`
+5. С **тестовым** аккаунтом Makalam: вход в приложении (неверный пароль → «Giriş başartmady»; верный →
+   аккаунт в «Hasaplar», после перезапуска сессия сохраняется; выход). Затем `python Tools/probe_auth.py makalam`,
+   DEBUG-переключатель и сценарии публикации и чатов. Если всё подтвердится, в `MakalamClient.init` поменять `unverified` на `.available` для публикации, фото и чатов
    и обновить таблицу.
 6. Доступность: VoiceOver на карточках и Dynamic Type (тексты заданы фиксированным кеглем, как на makalam.com;
    при необходимости перевести на `relativeTo:`).

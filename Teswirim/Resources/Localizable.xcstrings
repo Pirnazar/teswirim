@@ -296,13 +296,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "У Makalam нет публичного API. Вход, публикация и сообщения работают через внутренние веб-маршруты сайта и ещё не проверены на тестовом аккаунте, поэтому временно отключены. Чтение работает без входа."
+            "value": "У Makalam нет публичного API. Вход работает через форму входа сайта. Публикация и сообщения идут через внутренние веб-маршруты и ещё не проверены на тестовом аккаунте, поэтому временно отключены."
           }
         },
         "tk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Makalam-yň açyk API-si ýok. Giriş, çap etmek we hatlar saýtyň içki web-ýollary arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen. Okamak girişsiz işleýär."
+            "value": "Makalam-yň açyk API-si ýok. Giriş saýtyň giriş formasy arkaly işleýär. Çap etmek we hatlar içki web-ýollar arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen."
           }
         }
       }
