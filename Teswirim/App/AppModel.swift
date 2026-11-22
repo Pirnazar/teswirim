@@ -15,6 +15,10 @@ enum Route: Hashable {
     case profile(Site, String)
     /// Notifications of both signed-in accounts.
     case notifications
+    /// Search on both sites.
+    case search
+    /// Posts with a hashtag on both sites.
+    case tag(String)
 
     static func open(_ item: FeedItem) -> Route { item.kind == .article ? .article(item) : .post(item) }
 }

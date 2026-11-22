@@ -195,6 +195,8 @@ public enum SiteLink: Equatable, Sendable {
     case profile(Site, String)
     case post(FeedItem)
     case article(FeedItem)
+    /// Hashtag page (`makalam.com/tags/{tag}/`, `teswirler.com/hashtag/{tag}`), shown for both sites.
+    case tag(String)
 
     /// Pages of the sites that are not posts or articles (opened in the browser).
     static let teswirlerReserved: Set<String> = [
@@ -212,6 +214,9 @@ public enum SiteLink: Equatable, Sendable {
         else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
         guard let first = parts.first else { return nil }
+        if parts.count == 2, (site == .makalam && first == "tags") || (site == .teswirler && first == "hashtag") {
+            return .tag(parts[1].removingPercentEncoding ?? parts[1])
+        }
         if first.hasPrefix("@"), first.count > 1 {
             let username = String(first.dropFirst())
             if site == .makalam, parts.count == 3, parts[1] == "post", Int(parts[2]) != nil {

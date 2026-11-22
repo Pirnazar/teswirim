@@ -18,7 +18,12 @@ struct FeedScreen: View {
                     ToolbarItem(placement: .principal) {
                         ScreenTitle(text: tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
                     }
-                    ToolbarItem(placement: .topBarLeading) { NotificationsBell() }
+                    ToolbarItem(placement: .topBarLeading) {
+                        HStack(spacing: 14) {
+                            NotificationsBell()
+                            SearchButton()
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
                 .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -39,6 +44,8 @@ struct RouteView: View {
         case .conversation(let conversation): ChatView(conversation: conversation)
         case .profile(let site, let username): ProfileView(site: site, username: username)
         case .notifications: NotificationsScreen()
+        case .search: SearchScreen()
+        case .tag(let tag): TagScreen(tag: tag)
         }
     }
 }
@@ -389,6 +396,8 @@ struct RichText: View {
                 if onAccent { out[range].inlinePresentationIntent = .stronglyEmphasized }
                 if mention, let site,
                    let link = AppLink.profile(site, String(token.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
+                    out[range].link = link
+                } else if !mention, token.count > 1, let link = AppLink.tag(Hashtag.slug(token)) {
                     out[range].link = link
                 }
             }
