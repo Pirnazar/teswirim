@@ -43,12 +43,15 @@ public actor TeswirlerClient: SiteClient {
     /// The API answers 50 posts as fast as 20 (measured), so the merged feed asks for more per round trip.
     static let feedPageSize = 40
 
-    private let http = SiteHTTP()
+    private let http: SiteHTTP
+    /// The one refresh in progress: every request that finds the token expired waits for it (see `refresh`).
+    private var refreshTask: Task<Void, Error>?
     private let vault: SessionVault
     private var session: StoredSession
 
-    public init(vault: SessionVault) {
+    public init(vault: SessionVault, http: SiteHTTP = SiteHTTP()) {
         self.vault = vault
+        self.http = http
         let stored = vault.load() ?? StoredSession()
         self.session = stored
         if let cookies = stored.cookies { http.importCookies(cookies) }
@@ -280,9 +283,26 @@ public actor TeswirlerClient: SiteClient {
         persist()
     }
 
+    /// Refresh tokens are single-use on the server: when several requests found the access token expired at
+    /// once, each used to call `/auth/refresh`; the first one rotated the token, the others came with the old one,
+    /// got 401 and wiped the session ("signed out by itself"). Now there is only ever one refresh in flight and
+    /// everyone waits for it.
     private func refresh() async throws {
+        if let running = refreshTask { return try await running.value }
         let body: JSONValue = session.refreshToken.map { .object(["refreshToken": .string($0)]) } ?? .object([:])
-        try await authenticate("/auth/refresh", body: body)
+        let task = Task { try await self.authenticate("/auth/refresh", body: body) }
+        refreshTask = task
+        defer { refreshTask = nil }
+        try await task.value
+    }
+
+    /// Access tokens are JWTs; refreshing a minute before `exp` avoids a burst of 401s in the first place.
+    static let refreshMargin: TimeInterval = 60
+
+    private func refreshIfExpiring(now: Date = Date()) async throws {
+        guard let token = session.accessToken, let expiry = JWT.expiry(token),
+              expiry.timeIntervalSince(now) < Self.refreshMargin else { return }
+        try await refresh()
     }
 
     private func persist() {
@@ -558,15 +578,19 @@ public actor TeswirlerClient: SiteClient {
     /// rejected the request without acting on it, so the retry cannot duplicate a write.
     private func sendAuthorized(_ request: URLRequest) async throws -> JSONValue {
         guard session.accessToken != nil || session.refreshToken != nil || session.account != nil else { throw APIError.signInRequired }
+        try? await refreshIfExpiring() // a failure here is handled by the 401 path below
         for attempt in 0..<2 {
             var r = request
-            if let token = session.accessToken { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let used = session.accessToken
+            if let used { r.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization") }
             let result = try await http.send(r)
             if result.status == 401 && attempt == 0 {
-                try await refresh()
+                // Another request may already have refreshed while this one was on the way: then just retry.
+                if session.accessToken == used || session.accessToken == nil { try await refresh() }
                 continue
             }
-            if result.status == 401 { session = StoredSession(); vault.clear(); throw APIError.signInRequired }
+            // Still 401 with a fresh token: this endpoint refuses the account; the session itself is fine.
+            if result.status == 401 { throw APIError.http(status: 401, message: Self.serverMessage(result.data)) }
             return try unwrap(result)
         }
         throw APIError.signInRequired

@@ -512,12 +512,7 @@ public actor MakalamClient: SiteClient {
 
     /// `sub` of a JWT as a positive integer (same check as the web client).
     static func jwtSubject(_ token: String) -> Int? {
-        let parts = token.split(separator: ".")
-        guard parts.count >= 2 else { return nil }
-        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while b64.count % 4 != 0 { b64 += "=" }
-        guard let data = Data(base64Encoded: b64), let json = try? JSONValue(data: data),
-              let sub = json["sub"]?.int, sub > 0 else { return nil }
+        guard let sub = JWT.claims(token)?["sub"]?.int, sub > 0 else { return nil }
         return sub
     }
 

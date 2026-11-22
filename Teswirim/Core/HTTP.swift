@@ -59,6 +59,23 @@ public struct HTTPResult: Sendable {
     public var url: URL?
 }
 
+/// Claims of a JWT payload (no signature check: only used to read `sub` and `exp` of our own tokens).
+public enum JWT {
+    public static func claims(_ token: String) -> JSONValue? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64) else { return nil }
+        return try? JSONValue(data: data)
+    }
+
+    public static func expiry(_ token: String) -> Date? {
+        guard let exp = claims(token)?["exp"]?.int else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(exp))
+    }
+}
+
 /// Coalesces concurrent identical requests into one.
 actor InFlightRequests {
     private var tasks: [String: Task<HTTPResult, Error>] = [:]
@@ -79,9 +96,11 @@ public final class SiteHTTP: @unchecked Sendable {
     public let cookies: HTTPCookieStorage
     private let userAgent: String
 
-    public init(userAgent: String = "Teswirim/1.0 (iOS)", timeout: TimeInterval = 20) {
+    /// `protocolClasses`: test doubles for the network (`URLProtocol` subclasses).
+    public init(userAgent: String = "Teswirim/1.0 (iOS)", timeout: TimeInterval = 20, protocolClasses: [AnyClass]? = nil) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
+        if let protocolClasses { config.protocolClasses = protocolClasses }
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
