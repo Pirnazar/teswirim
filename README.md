@@ -30,7 +30,7 @@ Workflow **iOS** запускается на PR, при push в `main` и вру
 запускает XCTest на iPhone 17, отдельно собирает Release для iPhone без подписи и сохраняет `ios-test-results`
 с `.xcresult` на семь дней. Версия и bundle ID приложения заданы в `Config/App.xcconfig`.
 
-Для TestFlight нужна отдельная карточка **Teswirim** в App Store Connect с bundle ID `com.teswirim.app`.
+Для TestFlight нужна отдельная карточка **Teswirim** в App Store Connect с bundle ID `dev.pirnazar.teswirim`.
 В **Settings → Secrets and variables → Actions** задайте переменную `APPLE_TEAM_ID` и секреты `ASC_KEY_ID`,
 `ASC_ISSUER_ID` и `ASC_PRIVATE_KEY`. Последний содержит полный текст `.p8` командного ключа App Store Connect
 с правами на подпись и загрузку сборки. Подробности в [документации Apple](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/).
