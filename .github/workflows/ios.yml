@@ -153,12 +153,17 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           )
 
+          # The archive is built unsigned. Signing it here with automatic signing made Xcode create a new
+          # "Apple Development" certificate on every fresh runner (its private key never survives the job),
+          # until the account hit Apple's certificate limit and archiving failed. The export below signs the
+          # app once, for App Store distribution, with cloud-managed signing through the API key, so CI
+          # never creates certificates.
           xcodebuild archive \
             -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$archive" \
-            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            "${auth[@]}"
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
           python3 - "$archive/Products/Applications/$IOS_SCHEME.app" "$export_options" <<'PY'
           import os

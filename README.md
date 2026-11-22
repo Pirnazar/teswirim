@@ -35,9 +35,17 @@ Workflow **iOS** запускается на PR, при push в `main` и вру
 `ASC_ISSUER_ID` и `ASC_PRIVATE_KEY`. Последний содержит полный текст `.p8` командного ключа App Store Connect
 с правами на подпись и загрузку сборки. Подробности в [документации Apple](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/).
 
+Подпись облачная. Архив собирается **без подписи**, а подписывает его для App Store только экспорт: через
+API-ключ, облачным сертификатом распространения (cloud-managed distribution certificate). Поэтому CI не создаёт
+сертификатов. Раньше архив подписывался автоматически, и на каждой новой машине Xcode выпускал новый сертификат
+Apple Development, пока аккаунт не упёрся в лимит Apple: «Your account has reached the maximum number of
+certificates». Для облачной подписи ключу App Store Connect нужна роль **Admin**. Сертификаты Apple Development,
+которые накопились от прошлых запусков CI, можно отозвать в Certificates, Identifiers & Profiles: CI они больше
+не нужны.
+
 Первую загрузку запустите через **Actions → iOS → Run workflow** из `main` с `upload_to_testflight`.
 Поле `app_version` можно оставить пустым, чтобы использовать `MARKETING_VERSION`. После прохождения проверок
-workflow создаёт подписанный архив, сверяет bundle ID, версию и манифест конфиденциальности, затем загружает
+workflow собирает архив, сверяет bundle ID, версию и манифест конфиденциальности, затем подписывает его при экспорте и загружает
 сборку в App Store Connect. Номер сборки состоит из номера запуска и номера попытки. Чтобы загружать каждую
 успешную сборку из `main` автоматически, установите переменную `TESTFLIGHT_ENABLED` в `true`.
 
