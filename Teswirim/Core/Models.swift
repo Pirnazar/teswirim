@@ -217,6 +217,10 @@ public struct SiteCapabilities: Sendable {
     /// Chat accepts videos (Teswirler: one mp4/mov up to `chatMaxVideoBytes`).
     public var chatVideos = false
     public var chatMaxVideoBytes: Int?
+    /// Own messages can be deleted; reactions can be set (with the site's quick set); "typing…" is available.
+    public var chatDelete = false
+    public var chatReactions: [String] = []
+    public var chatTyping = false
     public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
                 photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
                 maxImageBytes: Int?, lostResponseCheck: String) {

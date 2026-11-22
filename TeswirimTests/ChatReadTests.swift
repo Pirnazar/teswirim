@@ -50,3 +50,44 @@ final class ChatReadTests: XCTestCase {
         XCTAssertTrue(mine.readByPeer(true).readByPeer(false).isReadByPeer, "read stays read")
     }
 }
+
+/// Makalam "typing…" over Centrifugo: commands the server accepts and the frames it sends.
+final class CentrifugoTests: XCTestCase {
+    func testCommandsAreExactJSONWithIntegerIDs() throws {
+        let connect = Centrifugo.connect(id: 1, token: "a.b/c")
+        XCTAssertTrue(connect.hasPrefix(#"{"id":1,"#), "ids stay integers")
+        let parsed = try JSONValue(data: Data(connect.utf8))
+        XCTAssertEqual(parsed["connect"]?["token"], .string("a.b/c"))
+        let subscribe = try JSONValue(data: Data(Centrifugo.subscribe(id: 2, channel: "typing:7", token: "t\"q").utf8))
+        XCTAssertEqual(subscribe["subscribe"]?["channel"], .string("typing:7"))
+        XCTAssertEqual(subscribe["subscribe"]?["token"], .string("t\"q"), "tokens are escaped")
+        let publish = try JSONValue(data: Data(Centrifugo.publishTyping(id: 3, channel: "typing:7").utf8))
+        XCTAssertEqual(publish["publish"]?["data"]?["t"]?.int, 1)
+    }
+
+    func testFrames() {
+        let frame = """
+        {}
+        {"id":1,"connect":{"client":"x","ping":25,"pong":true}}
+        {"push":{"channel":"typing:7","pub":{"data":{"t":1},"info":{"user":"42","client":"c"}}}}
+        {"id":2,"error":{"code":103,"message":"permission denied"}}
+        """
+        XCTAssertEqual(Centrifugo.events(in: frame), [
+            .ping,
+            .reply(id: 1, error: nil),
+            .typing(channel: "typing:7", user: "42"),
+            .reply(id: 2, error: "permission denied"),
+        ])
+        XCTAssertEqual(Centrifugo.events(in: #"{"push":{"channel":"typing:7","pub":{"data":{"t":0}}}}"#), [.other])
+    }
+
+    /// Quick reactions and actions each site offers in the app.
+    func testChatActionCapabilities() {
+        let clients = ClientFactory.make(store: MemorySecretStore())
+        XCTAssertEqual(clients[.teswirler]!.capabilities.chatReactions, ["👍", "❤️", "😂", "😮", "😢", "🙏"])
+        XCTAssertTrue(clients[.teswirler]!.capabilities.chatDelete)
+        XCTAssertFalse(clients[.teswirler]!.capabilities.chatTyping, "Teswirler has no typing indicator")
+        XCTAssertTrue(clients[.makalam]!.capabilities.chatTyping)
+        XCTAssertTrue(clients[.makalam]!.capabilities.chatDelete)
+    }
+}

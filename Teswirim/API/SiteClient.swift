@@ -28,6 +28,12 @@ public protocol SiteClient: AnyObject, Sendable {
     func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage
     func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
     func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async
+    /// Deletes my message on the site.
+    func deleteMessage(_ message: ChatMessage) async throws
+    /// Sets or removes my reaction; returns the message's reactions when the site sends them back.
+    func react(to message: ChatMessage, emoji: String, on: Bool) async throws -> [Reaction]?
+    /// Credentials for the realtime "typing…" channel of a conversation (Makalam).
+    func typingCredentials(for conversation: ConversationKey) async throws -> TypingCredentials
 
     // Notifications (read-only; used for local alerts, the sites offer no push for native apps)
     func activity() async throws -> ActivitySummary
@@ -63,6 +69,13 @@ public extension SiteClient {
     }
     func startConversation(with profile: Profile) async throws -> Conversation { throw APIError.notSupported("chat.start.unsupported") }
     func reply(_ draft: ReplyDraft) async throws -> Comment? { throw APIError.notSupported("reply.unsupported") }
+    func deleteMessage(_ message: ChatMessage) async throws { throw APIError.notSupported("chat.action.unsupported") }
+    func react(to message: ChatMessage, emoji: String, on: Bool) async throws -> [Reaction]? {
+        throw APIError.notSupported("chat.action.unsupported")
+    }
+    func typingCredentials(for conversation: ConversationKey) async throws -> TypingCredentials {
+        throw APIError.notSupported("chat.action.unsupported")
+    }
     func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage {
         throw APIError.notSupported("reply.unsupported")
     }

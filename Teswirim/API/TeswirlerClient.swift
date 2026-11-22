@@ -34,6 +34,10 @@ public actor TeswirlerClient: SiteClient {
         caps.chatReplies = true
         caps.chatMaxPhotos = 1
         caps.chatMaxVideoBytes = 20 * 1024 * 1024
+        // Chat actions of the site: delete own message, the six quick reactions (MESSAGE_REACTIONS).
+        // There is no "typing…" on Teswirler.
+        caps.chatDelete = true
+        caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
         return caps
     }()
 
@@ -529,6 +533,27 @@ public actor TeswirlerClient: SiteClient {
         if let parentMessageID { body["parentMessageId"] = .string(parentMessageID) }
         if let attachmentURL { body["attachmentUrl"] = .string(attachmentURL) }
         return .object(body)
+    }
+
+    /// `DELETE /conversations/{id}/messages/{messageId}` (the site's `deleteMessage`).
+    public func deleteMessage(_ message: ChatMessage) async throws {
+        guard message.conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(message.conversation.id)
+            .appendingPathComponent("messages").appendingPathComponent(message.id)
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        _ = try await sendAuthorized(request)
+    }
+
+    /// `PUT /conversations/{id}/messages/{messageId}/reaction {emoji}` (the site's `reactToMessage`; the same
+    /// emoji again takes it back). The new reactions come with the next history refresh.
+    public func react(to message: ChatMessage, emoji: String, on: Bool) async throws -> [Reaction]? {
+        guard message.conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(message.conversation.id)
+            .appendingPathComponent("messages").appendingPathComponent(message.id).appendingPathComponent("reaction")
+        let data = try await sendAuthorized(.json("PUT", url, body: .object(["emoji": .string(emoji)])))
+        let raw = data["reactions"]?.array ?? data.array
+        return raw.map { Reaction.grouped($0, me: session.account?.userID) }
     }
 
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {

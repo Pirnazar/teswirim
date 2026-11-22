@@ -135,6 +135,9 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Вложения, ответы, реакции в чате | 🔎 `attachmentUrl`+`attachmentType`, `parentMessage`, `reactions` | 🔎 `attachments[{url, thumb_url}]`, `reply_to`, `reactions` | Показываются |
 | Новый диалог из профиля | 🔎 `POST /conversations/with/{userId}` | 🔎 `POST /chat-api/conversations {username}` | Кнопка «Hat ýaz» |
 | Прочтение моих сообщений | 🔎 `isRead` у сообщения, `participants[].lastReadAt` у диалога (`GET /conversations/{id}`) | 🔎 `peer_read_seq` у диалога (`getConversation`): прочитаны мои сообщения с `seq` ≤ этого числа | Две галочки «Okaldy» |
+| Удаление своего сообщения | 🔎 `DELETE /conversations/{id}/messages/{messageId}` | 🔎 `DELETE /chat-api/conversations/{id}/messages/{seq}` | В меню сообщения, с подтверждением |
+| Реакции | 🔎 `PUT …/messages/{id}/reaction {emoji}`, набор 👍❤️😂😮😢🙏 | 🔎 `POST …/messages/{seq}/reactions {emoji, on}` → `{reactions}` | Ряд в меню сообщения, нажатие на реакцию снимает её |
+| «Печатает…» | ⛔ на сайте нет (в коде чата нет ни одного `typing`) | 🔎 Centrifugo `wss://makalam.com/connection/websocket`: токен `POST /chat-api/realtime/token`, канал `typing:{id}` с токеном `POST …/typing-token`, публикация `{t: 1}` | Строка в шапке чата |
 | Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
 | Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
 | Список уведомлений | ☑️ `GET /notifications?skip&take` (бот), `GET /notifications/unread-count` ✅ существует (401 без входа) | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` в root-loader | Локальные уведомления, см. ниже |
@@ -280,6 +283,12 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   прочитано. Источник для Teswirler — `isRead` и `lastReadAt` собеседника, для Makalam — `peer_read_seq`. Прочитанное
   не возвращается в «отправлено». Открытый чат обновляется каждые 5 секунд (у сайтов нет канала реального
   времени для приложения), и новые входящие сразу отмечаются прочитанными на сайте.
+- **Действия в чате.** В меню сообщения (долгое нажатие) есть ряд быстрых реакций, «Jogap ber», «Göçür» и для своих
+  сообщений «Poz» с подтверждением. Реакция ставится сразу, а потом заменяется ответом сайта. При ошибке она
+  откатывается с сообщением. Нажатие на свою реакцию под пузырём снимает её. «…ýazýar» есть только у Makalam:
+  приложение подключается к его серверу реального времени (Centrifugo) тем же способом, что и сайт. Собеседник видит,
+  что вы печатаете (сигнал не чаще раза в 3 секунды), а вы видите его набор в шапке чата 6 секунд после сигнала.
+  Свои сигналы отсекаются по id пользователя из токена. У Teswirler такой функции на сайте нет.
 - **Ветки ответов.** Раньше показывался только первый уровень ответов. Теперь под ответом, у которого есть свои
   ответы, стоит «N jogaby görkez». Ветка раскрывается на месте и вкладывается на любую глубину (отступ растёт до
   4 уровней), есть «Ýene jogaplar». Свой ответ на вложенный ответ появляется сразу под ним.
@@ -322,7 +331,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
 | Синтаксис всех 45 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **70/70 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **73/73 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -347,7 +356,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 70 тестов внутри app-хоста.
+2. `xcodebuild … test`: те же 73 теста внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;

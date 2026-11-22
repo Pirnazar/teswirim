@@ -21,6 +21,9 @@ struct ChatView: View {
     @State private var replyingTo: ChatMessage?
     /// Photos and quote of messages still unsent, by client id, so "retry" resends the same content.
     @State private var outbox: [String: OutgoingMessage] = [:]
+    @State private var typing: TypingSession?
+    @State private var deleting: ChatMessage?
+    @State private var actionError: String?
     @FocusState private var focused: Bool
 
     private var site: Site { conversation.key.site }
@@ -53,7 +56,10 @@ struct ChatView: View {
                             }
                             MessageBubble(message: message, site: site,
                                           showSender: isGroup && !message.isMine && startsRun(at: index),
-                                          onReply: canQuote(message) ? { replyingTo = message; focused = true } : nil) {
+                                          onReply: canQuote(message) ? { replyingTo = message; focused = true } : nil,
+                                          reactions: canAct(on: message) ? (caps?.chatReactions ?? []) : [],
+                                          onReact: { emoji in Task { await react(message, emoji) } },
+                                          onDelete: canDelete(message) ? { deleting = message } : nil) {
                                 Task { await resend(message) }
                             }
                             .id(message.id)
@@ -75,6 +81,28 @@ struct ChatView: View {
         .background(Theme.bg)
         .navigationTitle(conversation.title)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(L10n.t("chat.deleteConfirm"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button(L10n.t("chat.delete"), role: .destructive) {
+                if let message = deleting { Task { await delete(message) } }
+                deleting = nil
+            }
+            Button(L10n.t("action.cancel"), role: .cancel) { deleting = nil }
+        }
+        .alert(L10n.t("chat.actionFailed"), isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
+        }
+        .task {
+            if let client, caps?.chatTyping == true, model.account(site) != nil {
+                let session = TypingSession(client: client, conversation: conversation.key)
+                typing = session
+                Task { await session.start() }
+            }
+        }
+        .onDisappear { typing?.stop() }
+        .onChange(of: text) { _, value in if !value.isEmpty { typing?.userIsTyping() } }
         .task {
             await load()
             // Lightweight polling while the chat is open (neither site exposes a documented push channel).
@@ -113,7 +141,11 @@ struct ChatView: View {
                     .accessibilityLabel(L10n.f("chat.openProfile", peer.displayName))
             }
             SourceBadge(site: site)
-            if let account = model.account(site) {
+            if typing?.peerTyping == true {
+                Text(L10n.f("chat.typing", conversation.peer?.displayName ?? conversation.title))
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).lineLimit(1)
+                    .transition(.opacity)
+            } else if let account = model.account(site) {
                 Text(L10n.f("chat.sendingAs", account.username, site.displayName))
                     .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
             } else {
@@ -124,6 +156,59 @@ struct ChatView: View {
         .padding(.horizontal, Theme.Metrics.rowPadding)
         .padding(.vertical, 8)
         .background(Theme.surface)
+    }
+
+    /// Reactions and deletion work on stored messages only (Makalam addresses them by `seq`).
+    private func canAct(on message: ChatMessage) -> Bool {
+        model.account(site) != nil && message.delivery == .sent && !message.isDeleted && !message.id.hasPrefix("local:")
+            && (site != .makalam || message.seq != nil)
+    }
+
+    private func canDelete(_ message: ChatMessage) -> Bool {
+        (caps?.chatDelete ?? false) && message.isMine && canAct(on: message)
+    }
+
+    /// Toggles my reaction at once, then keeps what the site answers (or what the next refresh brings).
+    private func react(_ message: ChatMessage, _ emoji: String) async {
+        guard let client, let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        let before = messages[index].reactions
+        let on = !before.contains { $0.emoji == emoji && $0.mine }
+        messages[index].reactions = Self.toggled(before, emoji: emoji, on: on)
+        do {
+            if let server = try await client.react(to: message, emoji: emoji, on: on),
+               let current = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[current].reactions = server
+            }
+        } catch {
+            if let current = messages.firstIndex(where: { $0.id == message.id }) { messages[current].reactions = before }
+            actionError = APIError.from(error).userMessage
+        }
+    }
+
+    static func toggled(_ reactions: [Reaction], emoji: String, on: Bool) -> [Reaction] {
+        var list = reactions
+        if let i = list.firstIndex(where: { $0.emoji == emoji }) {
+            let count = max(0, list[i].count + (on ? 1 : -1))
+            if count == 0 { list.remove(at: i) } else { list[i] = Reaction(emoji: emoji, count: count, mine: on) }
+        } else if on {
+            list.append(Reaction(emoji: emoji, count: 1, mine: true))
+        }
+        return list
+    }
+
+    private func delete(_ message: ChatMessage) async {
+        guard let client else { return }
+        do {
+            try await client.deleteMessage(message)
+            if let index = messages.firstIndex(where: { $0.id == message.id }) {
+                messages[index].isDeleted = true
+                messages[index].text = L10n.t("chat.deleted")
+                messages[index].attachments = []
+                messages[index].reactions = []
+            }
+        } catch {
+            actionError = APIError.from(error).userMessage
+        }
     }
 
     /// Quoting needs the site's support and a stored message (Makalam quotes by `seq`).
@@ -229,6 +314,7 @@ struct ChatView: View {
         merge(page.messages)
         // New messages from the other side arrived while the chat is open: they are read now.
         if let last = page.messages.last(where: { !$0.isMine }), !known.contains(last.id) {
+            typing?.peerSentMessage()
             await client.markRead(conversation.key, upTo: page.messages.last)
             model.chats.update(conversation.key, lastMessage: page.messages.last, read: true)
         }
@@ -332,6 +418,10 @@ struct MessageBubble: View {
     let site: Site
     var showSender = false
     var onReply: (() -> Void)? = nil
+    /// Quick reactions of the site (empty when reacting is not possible here).
+    var reactions: [String] = []
+    var onReact: (String) -> Void = { _ in }
+    var onDelete: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
@@ -343,6 +433,14 @@ struct MessageBubble: View {
                 }
                 bubble
                     .contextMenu {
+                        if !reactions.isEmpty {
+                            ControlGroup {
+                                ForEach(reactions, id: \.self) { emoji in
+                                    Button(emoji) { onReact(emoji) }
+                                }
+                            }
+                            .controlGroupStyle(.compactMenu)
+                        }
                         if let onReply {
                             Button(action: onReply) { Label(L10n.t("reply.action"), systemImage: "arrowshape.turn.up.left") }
                         }
@@ -354,6 +452,9 @@ struct MessageBubble: View {
                         ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, media in
                             ShareLink(item: media.url) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
                         }
+                        if let onDelete {
+                            Button(role: .destructive, action: onDelete) { Label(L10n.t("chat.delete"), systemImage: "trash") }
+                        }
                     }
                 if !message.reactions.isEmpty {
                     HStack(spacing: 4) {
@@ -362,7 +463,8 @@ struct MessageBubble: View {
                                 .font(.system(size: 13))
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(reaction.mine ? Theme.accent.opacity(0.18) : Theme.surface, in: Capsule())
-                                .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                                .overlay(Capsule().stroke(reaction.mine ? Theme.accent : Theme.border, lineWidth: 1))
+                                .onTapGesture { if !reactions.isEmpty { onReact(reaction.emoji) } }
                         }
                     }
                     .accessibilityElement(children: .combine)
