@@ -121,7 +121,7 @@ public actor MakalamClient: SiteClient {
     }
 
     public func thread(for item: FeedItem) async throws -> PostThread {
-        let root = try await loader(item.detailRef)
+        let root = try await loader(item.detailRef, route: "routes/posts/thread")
         guard let data = TurboStream.routeData(root, route: "routes/posts/thread"),
               let thread = data["thread"] else { throw APIError.decoding("routes/posts/thread") }
         let post = thread["post"].flatMap { Self.item($0) } ?? item
@@ -143,7 +143,7 @@ public actor MakalamClient: SiteClient {
     }
 
     public func article(for item: FeedItem) async throws -> ArticleDetail {
-        let root = try await loader(item.detailRef)
+        let root = try await loader(item.detailRef, route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
               let article = data["article"] else { throw APIError.decoding("article") }
         var fresh = item
@@ -474,7 +474,7 @@ public actor MakalamClient: SiteClient {
 
     public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
         guard let username = session.account?.username else { return nil }
-        let root = try await loader("/@\(username.urlPathEscaped)/")
+        let root = try await loader("/@\(username.urlPathEscaped)/", route: "routes/profile-or-article")
         let posts = TurboStream.routeData(root, route: "routes/profile-or-article")?["posts"]?["items"]?.array ?? []
         let wanted = normalizedPostText(draft.text)
         return posts.compactMap { $0["post"] }.compactMap { Self.item($0) }.first {
@@ -487,11 +487,20 @@ public actor MakalamClient: SiteClient {
     /// Numeric chat user id the server binds writes to (`X-Chat-User`). The web client takes it from the
     /// `sub` claim of `POST /chat-api/realtime/token`; a wrong value is answered with 409 `user_mismatch`.
     private var chatUserID: Int?
+    private var chatUserTask: Task<Int, Error>?
 
+    /// One token request at a time, however many sends and uploads ask for the id.
     private func chatUser() async throws -> Int {
         if let chatUserID { return chatUserID }
-        let json = try await chatRequest("POST", "/realtime/token", bindUser: false)
-        guard let token = json["token"]?.text, let id = Self.jwtSubject(token) else { throw APIError.decoding("chat token") }
+        if let running = chatUserTask { return try await running.value }
+        let task = Task { () throws -> Int in
+            let json = try await self.chatRequest("POST", "/realtime/token", bindUser: false)
+            guard let token = json["token"]?.text, let id = Self.jwtSubject(token) else { throw APIError.decoding("chat token") }
+            return id
+        }
+        chatUserTask = task
+        defer { chatUserTask = nil }
+        let id = try await task.value
         chatUserID = id
         return id
     }
@@ -534,11 +543,17 @@ public actor MakalamClient: SiteClient {
     /// `GET /conversations?folder=primary|requests&cursor` → `{results, next}`. The first page also includes the
     /// first page of message requests, marked as such.
     public func conversations(cursor: String?) async throws -> ConversationPage {
-        var query = [URLQueryItem(name: "folder", value: "primary")]
-        if let cursor { query.append(.init(name: "cursor", value: cursor)) }
-        let json = try await chatRequest("GET", "/conversations", query: query)
+        var items = [URLQueryItem(name: "folder", value: "primary")]
+        if let cursor { items.append(.init(name: "cursor", value: cursor)) }
+        let query = items
+        // Both folders at once; the chat token for the first send is fetched meanwhile.
+        async let primary = chatRequest("GET", "/conversations", query: query)
+        async let requests = cursor == nil
+            ? try? chatRequest("GET", "/conversations", query: [.init(name: "folder", value: "requests")]) : nil
+        if chatUserID == nil { Task { _ = try? await self.chatUser() } }
+        let json = try await primary
         var list = json.listItems.compactMap { Self.conversation($0) }
-        if cursor == nil, let requests = try? await chatRequest("GET", "/conversations", query: [.init(name: "folder", value: "requests")]) {
+        if let requests = await requests {
             list += requests.listItems.compactMap { Self.conversation($0, isRequest: true) }
         }
         return ConversationPage(conversations: list, nextCursor: json["next"]?.text)
@@ -684,7 +699,7 @@ public actor MakalamClient: SiteClient {
     /// `GET /@{username}/_.data` (route `routes/profile-or-article`): `profile`, `privacy` and the first page
     /// of the tab. Other tabs: `?tab=replies|reposts`; next pages: `/feed/page/?source={tab}&username&cursor`.
     public func profile(username: String) async throws -> Profile {
-        let root = try await loader("/@\(username.urlPathEscaped)/")
+        let root = try await loader("/@\(username.urlPathEscaped)/", route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
               let profile = Self.profile(data) else { throw APIError.decoding("profile") }
         return profile
@@ -720,7 +735,8 @@ public actor MakalamClient: SiteClient {
             if feed["error"]?.bool == true { throw APIError.http(status: result.status, message: nil) }
             return Self.page(from: feed, kind: tab == .articles ? .article : nil)
         }
-        let root = try await loader("/@\(username.urlPathEscaped)/", query: tab == .posts ? nil : "tab=\(source)")
+        let root = try await loader("/@\(username.urlPathEscaped)/", query: tab == .posts ? nil : "tab=\(source)",
+                                    route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"), let posts = data["posts"] else {
             throw APIError.decoding("profile posts")
         }
@@ -762,8 +778,12 @@ public actor MakalamClient: SiteClient {
     // MARK: - Transport
 
     /// `path` is a canonical site path (`/`, `/@user/post/1`, `/slug-12/`).
-    func loader(_ path: String, query: String? = nil) async throws -> JSONValue {
-        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (query.map { "?" + $0 } ?? ""))!
+    /// `route` asks the server for that route's loader only (`_routes`, the single-fetch parameter the site's
+    /// client uses on revalidation): the root loader (user, counters, rules, trends) is skipped.
+    func loader(_ path: String, query: String? = nil, route: String? = nil) async throws -> JSONValue {
+        var params = query.map { [$0] } ?? []
+        if let route { params.append("_routes=" + (route.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? route)) }
+        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (params.isEmpty ? "" : "?" + params.joined(separator: "&")))!
         let result = try await http.send(.get(url, accept: "text/x-script"))
         guard (200..<300).contains(result.status) || result.status == 202 else {
             throw APIError.http(status: result.status, message: nil)

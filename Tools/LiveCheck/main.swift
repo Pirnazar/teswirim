@@ -133,6 +133,35 @@ func main() async {
         check("teswirler new chat needs session", false)
     } catch { check("teswirler new chat needs session", (error as? APIError) == .signInRequired) }
 
+    // 2d. Time to open a post, an article and a profile (what the reader waits for after a tap)
+    func timed<T>(_ label: String, _ work: () async throws -> T) async -> T? {
+        let start = Date()
+        do {
+            let value = try await work()
+            print(String(format: "INFO open %@: %.2fs", label, Date().timeIntervalSince(start)))
+            return value
+        } catch {
+            check("open \(label)", false, "\(error)")
+            return nil
+        }
+    }
+    let speed = ClientFactory.make(store: MemorySecretStore())
+    if let post = feed.visible.first(where: { $0.key.site == .teswirler && ($0.replyCount ?? 0) > 0 }) {
+        _ = await timed("Teswirler post + replies (parallel)") { try await speed[.teswirler]!.thread(for: post) }
+    }
+    if let post = feed.visible.first(where: { $0.key.site == .makalam }) {
+        _ = await timed("Makalam post + replies (_routes)") { try await speed[.makalam]!.thread(for: post) }
+    }
+    if let blog = try? await speed[.teswirler]!.articlePage(cursor: nil).items.first {
+        let detail = await timed("Teswirler article + comments (parallel)") { try await speed[.teswirler]!.article(for: blog) }
+        check("Teswirler article carries its first comments", detail?.embeddedComments != nil)
+    }
+    if let author = feed.visible.first(where: { $0.key.site == .teswirler })?.author.username {
+        let profile = await timed("Teswirler profile + posts (parallel)") { try await speed[.teswirler]!.profile(username: author) }
+        check("Teswirler profile carries its first posts", profile?.firstPage != nil)
+    }
+    _ = await timed("Makalam profile (_routes)") { try await speed[.makalam]!.profile(username: "festus") }
+
     // 3. Writes without a session must be refused locally, never sent
     do {
         _ = try await teswirler.publish(PikirDraft(site: .teswirler, text: "test"))

@@ -145,6 +145,7 @@ struct FeedList: View {
 /// One feed row. The row opens its post with a tap gesture rather than a Button: in a `List` a Button
 /// swallows every tap in the row, while avatars, quotes, media and links need taps of their own.
 struct FeedRow: View {
+    @Environment(AppModel.self) private var model
     let item: FeedItem
     let open: () -> Void
 
@@ -156,6 +157,13 @@ struct FeedRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .accessibilityAddTraits(.isButton)
+        .task(id: item.key) {
+            // An article that stays on screen for a moment is loaded ahead of the tap.
+            guard item.kind == .article else { return }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            Task { await model.prefetchArticle(item) }
+        }
     }
 }
 

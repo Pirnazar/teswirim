@@ -269,7 +269,15 @@ struct ArticleReaderView: View {
                     .accessibilityLabel(L10n.t("action.share"))
             }
         }
-        .task { if detail == nil { await load() } }
+        .task {
+            guard detail == nil else { return }
+            if let ready = model.prefetchedArticle(item) {
+                apply(ready)
+                await loadComments(more: false)
+            } else {
+                await load()
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let detail {
                 ReplyComposer(post: detail.item, threadPostID: item.key.site == .makalam ? detail.commentsRef : nil,
@@ -293,14 +301,17 @@ struct ArticleReaderView: View {
     private func load() async {
         guard let client else { return }
         do {
-            let loaded = try await client.article(for: item)
-            blocks = HTMLBlocks.parse(loaded.html, baseURL: item.key.site.webBase)
-            detail = loaded
-            error = nil
+            apply(try await client.article(for: item))
             await loadComments(more: false)
         } catch {
             self.error = APIError.from(error).userMessage
         }
+    }
+
+    private func apply(_ loaded: ArticleDetail) {
+        blocks = HTMLBlocks.parse(loaded.html, baseURL: item.key.site.webBase)
+        detail = loaded
+        error = nil
     }
 
     private func loadComments(more: Bool) async {
