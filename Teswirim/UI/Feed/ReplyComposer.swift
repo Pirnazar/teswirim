@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Picked photos re-encoded for one site (JPEG under its size limit, location metadata stripped).
 enum PhotoImport {
@@ -12,6 +13,29 @@ enum PhotoImport {
             out.append(jpeg)
         }
         return out
+    }
+
+    /// Photos (re-encoded JPEG) and, when the site accepts them, videos as picked (size-checked).
+    static func files(_ items: [PhotosPickerItem], maxImageBytes: Int?, videos: Bool, maxVideoBytes: Int?) async
+        -> (files: [OutgoingFile], error: String?) {
+        var out: [OutgoingFile] = []
+        var error: String?
+        for item in items {
+            if let type = item.supportedContentTypes.first(where: { $0.conforms(to: .movie) }) {
+                guard videos else { error = L10n.t("chat.videos.unsupported"); continue }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                if let limit = maxVideoBytes, data.count > limit {
+                    error = L10n.f("chat.videoTooBig", limit / 1_048_576)
+                    continue
+                }
+                out.append(OutgoingFile(data: data, kind: .video, mimeType: type.preferredMIMEType ?? "video/mp4",
+                                        fileExtension: type.preferredFilenameExtension ?? "mp4"))
+            } else if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
+                      let jpeg = jpeg(image, maxBytes: maxImageBytes) {
+                out.append(.jpeg(jpeg))
+            }
+        }
+        return (out, error)
     }
 
     /// Re-encodes to JPEG (also strips location metadata) and shrinks to the site's size limit.
@@ -33,16 +57,30 @@ enum PhotoImport {
 
 /// Thumbnails of photos about to be sent, each with a remove button.
 struct PendingPhotosStrip: View {
-    let photos: [Data]
+    let files: [OutgoingFile]
     let remove: (Int) -> Void
+
+    init(photos: [Data], remove: @escaping (Int) -> Void) {
+        self.files = photos.map(OutgoingFile.jpeg)
+        self.remove = remove
+    }
+
+    init(files: [OutgoingFile], remove: @escaping (Int) -> Void) {
+        self.files = files
+        self.remove = remove
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array(photos.enumerated()), id: \.offset) { index, data in
+                ForEach(Array(files.enumerated()), id: \.offset) { index, file in
                     ZStack(alignment: .topTrailing) {
                         Group {
-                            if let image = UIImage(data: data) {
+                            if file.kind == .video {
+                                Color.black.overlay {
+                                    Image(systemName: "video.fill").foregroundStyle(.white)
+                                }
+                            } else if let image = UIImage(data: file.data) {
                                 Image(uiImage: image).resizable().scaledToFill()
                             } else {
                                 Theme.surface
@@ -73,8 +111,9 @@ struct ReplyComposer: View {
     /// Makalam article: the post that carries the discussion.
     var threadPostID: String?
     @Binding var replyingTo: Comment?
-    /// Called with the stored reply, or nil when the outcome is unknown and replies should be reloaded.
-    let onSent: (Comment?) -> Void
+    /// Called with the stored reply (nil when the outcome is unknown and replies should be reloaded) and the
+    /// reply it answers (nil for an answer to the post itself).
+    let onSent: (Comment?, Comment?) -> Void
 
     @State private var text = ""
     @State private var photos: [Data] = []
@@ -173,12 +212,13 @@ struct ReplyComposer: View {
         guard canSend else { return }
         sending = true
         defer { sending = false }
-        let draft = ReplyDraft(target: ReplyTarget(post: post, comment: replyingTo, threadPostID: threadPostID),
+        let parent = replyingTo
+        let draft = ReplyDraft(target: ReplyTarget(post: post, comment: parent, threadPostID: threadPostID),
                                text: text, photos: photos, idempotencyKey: key)
         switch await ReplyCoordinator().send(draft, using: model.clients) {
         case .sent(let reply):
             text = ""; photos = []; replyingTo = nil; error = nil; key = UUID(); focused = false
-            onSent(reply)
+            onSent(reply, parent)
         case .failed(let failure):
             if failure == .signInRequired { model.loginSite = site }
             error = failure.userMessage
@@ -187,7 +227,7 @@ struct ReplyComposer: View {
             // with the same key cannot duplicate it.
             if !retrySafe { key = UUID() }
             error = L10n.t("reply.uncertain")
-            onSent(nil)
+            onSent(nil, parent)
         }
     }
 }

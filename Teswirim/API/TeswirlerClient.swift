@@ -28,6 +28,12 @@ public actor TeswirlerClient: SiteClient {
         // Comment form of the site: one optional image, `parentCommentId` for answers to a comment.
         caps.replies = .available
         caps.replyImages = 1
+        // Chat composer of the site: one photo (≤ 5 MB) or video (≤ 20 MB) per message, `parentMessageId`.
+        caps.chatPhotos = true
+        caps.chatVideos = true
+        caps.chatReplies = true
+        caps.chatMaxPhotos = 1
+        caps.chatMaxVideoBytes = 20 * 1024 * 1024
         return caps
     }()
 
@@ -37,12 +43,15 @@ public actor TeswirlerClient: SiteClient {
     /// The API answers 50 posts as fast as 20 (measured), so the merged feed asks for more per round trip.
     static let feedPageSize = 40
 
-    private let http = SiteHTTP()
+    private let http: SiteHTTP
+    /// The one refresh in progress: every request that finds the token expired waits for it (see `refresh`).
+    private var refreshTask: Task<Void, Error>?
     private let vault: SessionVault
     private var session: StoredSession
 
-    public init(vault: SessionVault) {
+    public init(vault: SessionVault, http: SiteHTTP = SiteHTTP()) {
         self.vault = vault
+        self.http = http
         let stored = vault.load() ?? StoredSession()
         self.session = stored
         if let cookies = stored.cookies { http.importCookies(cookies) }
@@ -274,9 +283,26 @@ public actor TeswirlerClient: SiteClient {
         persist()
     }
 
+    /// Refresh tokens are single-use on the server: when several requests found the access token expired at
+    /// once, each used to call `/auth/refresh`; the first one rotated the token, the others came with the old one,
+    /// got 401 and wiped the session ("signed out by itself"). Now there is only ever one refresh in flight and
+    /// everyone waits for it.
     private func refresh() async throws {
+        if let running = refreshTask { return try await running.value }
         let body: JSONValue = session.refreshToken.map { .object(["refreshToken": .string($0)]) } ?? .object([:])
-        try await authenticate("/auth/refresh", body: body)
+        let task = Task { try await self.authenticate("/auth/refresh", body: body) }
+        refreshTask = task
+        defer { refreshTask = nil }
+        try await task.value
+    }
+
+    /// Access tokens are JWTs; refreshing a minute before `exp` avoids a burst of 401s in the first place.
+    static let refreshMargin: TimeInterval = 60
+
+    private func refreshIfExpiring(now: Date = Date()) async throws {
+        guard let token = session.accessToken, let expiry = JWT.expiry(token),
+              expiry.timeIntervalSince(now) < Self.refreshMargin else { return }
+        try await refresh()
     }
 
     private func persist() {
@@ -304,11 +330,16 @@ public actor TeswirlerClient: SiteClient {
     }
 
     private func upload(_ jpeg: Data, name: String) async throws -> String {
+        try await upload(.jpeg(jpeg), name: name, folder: "teswirs")
+    }
+
+    /// `POST /uploads?folder={teswirs|chat}` (multipart `file`) → `{url}`, as the site's `uploadFile`.
+    private func upload(_ file: OutgoingFile, name: String, folder: String) async throws -> String {
         var form = MultipartForm()
-        form.file("file", filename: name, mime: "image/jpeg", data: jpeg)
+        form.file("file", filename: name, mime: file.mimeType, data: file.data)
         let (type, body) = form.finish()
         var components = URLComponents(url: Self.api.appendingPathComponent("uploads"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "folder", value: "teswirs")]
+        components.queryItems = [URLQueryItem(name: "folder", value: folder)]
         var r = URLRequest(url: components.url!)
         r.httpMethod = "POST"
         r.setValue(type, forHTTPHeaderField: "Content-Type")
@@ -319,6 +350,14 @@ public actor TeswirlerClient: SiteClient {
     }
 
     // MARK: - Replies
+
+    /// `GET /pikirler/{post}/comments/{comment}/replies` (or `/blogs/…`) → `{items, hasMore}`, paged with `skip`.
+    /// Replies carry their own `repliesCount`, so the tree can go deeper (checked live).
+    public func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage {
+        let collection = post.kind == .article ? "blogs" : "pikirler"
+        return try await comments(path: "/\(collection)/\(post.key.id.urlPathEscaped)/comments/\(comment.key.id.urlPathEscaped)/replies",
+                                  cursor: cursor)
+    }
 
     /// `POST /pikirler/{id}/comments` or `/blogs/{id}/comments` with the fields of the site's comment form:
     /// `content`, `image` (URL from `/uploads?folder=teswirs`), `parentCommentId`, `mentionedUserIds`.
@@ -437,6 +476,35 @@ public actor TeswirlerClient: SiteClient {
         return message
     }
 
+    /// Photo or video and/or a quoted message, as the site's chat sends them: the file goes to
+    /// `/uploads?folder=chat`, then `POST /conversations/{id}/messages {content, parentMessageId, attachmentUrl}`.
+    /// One file per message (the site's limit).
+    public func send(_ outgoing: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        guard outgoing.files.count <= 1 else { throw APIError.http(status: 400, message: L10n.t("chat.oneFile")) }
+        var attachment: String?
+        if let file = outgoing.files.first {
+            attachment = try await upload(file, name: "chat.\(file.fileExtension)", folder: "chat")
+        }
+        let body = Self.chatMessageBody(text: outgoing.text, parentMessageID: outgoing.replyTo?.id, attachmentURL: attachment)
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id).appendingPathComponent("messages")
+        let data = try await sendAuthorized(.json("POST", url, body: body))
+        guard var message = Self.message(data, in: conversation, me: session.account?.userID) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.clientID = clientID
+        message.delivery = .sent
+        return message
+    }
+
+    /// Keys left out when empty, like the site (`content || undefined`).
+    static func chatMessageBody(text: String, parentMessageID: String?, attachmentURL: String?) -> JSONValue {
+        var body: [String: JSONValue] = [:]
+        if !text.isEmpty { body["content"] = .string(text) }
+        if let parentMessageID { body["parentMessageId"] = .string(parentMessageID) }
+        if let attachmentURL { body["attachmentUrl"] = .string(attachmentURL) }
+        return .object(body)
+    }
+
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
         let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id).appendingPathComponent("read")
         _ = try? await sendAuthorized(.json("POST", url, body: .object([:])))
@@ -510,15 +578,19 @@ public actor TeswirlerClient: SiteClient {
     /// rejected the request without acting on it, so the retry cannot duplicate a write.
     private func sendAuthorized(_ request: URLRequest) async throws -> JSONValue {
         guard session.accessToken != nil || session.refreshToken != nil || session.account != nil else { throw APIError.signInRequired }
+        try? await refreshIfExpiring() // a failure here is handled by the 401 path below
         for attempt in 0..<2 {
             var r = request
-            if let token = session.accessToken { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let used = session.accessToken
+            if let used { r.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization") }
             let result = try await http.send(r)
             if result.status == 401 && attempt == 0 {
-                try await refresh()
+                // Another request may already have refreshed while this one was on the way: then just retry.
+                if session.accessToken == used || session.accessToken == nil { try await refresh() }
                 continue
             }
-            if result.status == 401 { session = StoredSession(); vault.clear(); throw APIError.signInRequired }
+            // Still 401 with a fresh token: this endpoint refuses the account; the session itself is fine.
+            if result.status == 401 { throw APIError.http(status: 401, message: Self.serverMessage(result.data)) }
             return try unwrap(result)
         }
         throw APIError.signInRequired
