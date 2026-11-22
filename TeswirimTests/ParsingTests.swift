@@ -62,7 +62,7 @@ final class ParsingTests: XCTestCase {
     func testMakalamThreadAndArticle() throws {
         let thread = try TurboStream.decode(fixture("makalam-thread.data"))
         let data = try XCTUnwrap(TurboStream.routeData(thread, route: "routes/posts/thread"))
-        XCTAssertNotNil(data["thread"]?["post"].flatMap(MakalamClient.item))
+        XCTAssertNotNil(data["thread"]?["post"].flatMap { MakalamClient.item($0) })
         XCTAssertFalse(MakalamClient.replies(data["thread"]?["replies"], fallbackNext: nil).comments.isEmpty)
 
         let article = try TurboStream.decode(fixture("makalam-article.data"))

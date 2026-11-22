@@ -92,6 +92,47 @@ func main() async {
     await makalalar.loadMore()
     print(String(format: "INFO Makalalar next load %.2fs → %d rows", Date().timeIntervalSince(started), makalalar.visible.count))
 
+    // 2c. Profiles, reposts and media (public)
+    for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
+        guard let author = feed.visible.first(where: { $0.key.site == site })?.author.username else {
+            check("\(site) profile sample", false, "no author in feed"); continue
+        }
+        do {
+            let profile = try await client.profile(username: author)
+            check("\(site) profile", profile.username.lowercased() == author.lowercased(),
+                  "@\(profile.username): followers=\(profile.followers ?? -1) posts=\(profile.posts ?? -1) tabs=\(profile.tabs.map(\.rawValue))")
+            for tab in profile.tabs where profile.canViewContent {
+                let p1 = try await client.profileItems(username: author, tab: tab, cursor: nil)
+                var detail = "\(p1.items.count) items, next=\(p1.nextCursor != nil)"
+                var ok = p1.items.allSatisfy { $0.key.site == site }
+                if let next = p1.nextCursor {
+                    let p2 = try await client.profileItems(username: author, tab: tab, cursor: next)
+                    let overlap = Set(p1.items.map(\.key)).intersection(p2.items.map(\.key)).count
+                    detail += ", page 2: \(p2.items.count), overlap \(overlap)"
+                    ok = ok && overlap == 0
+                }
+                if tab == .reposts { ok = ok && p1.items.allSatisfy { $0.repostedBy?.username.lowercased() == author.lowercased() } }
+                check("\(site) profile tab \(tab.rawValue)", ok, detail)
+            }
+        } catch {
+            check("\(site) profile", false, "\(error)")
+        }
+    }
+    do {
+        let reposts = try await makalam.profileItems(username: "festus", tab: .reposts, cursor: nil)
+        check("makalam reposts carry reposted_by", !reposts.items.isEmpty && reposts.items.allSatisfy { $0.repostedBy != nil },
+              "\(reposts.items.count) reposts, e.g. by @\(reposts.items.first?.repostedBy?.username ?? "-") of @\(reposts.items.first?.author.username ?? "-")")
+    } catch { check("makalam reposts carry reposted_by", false, "\(error)") }
+    let media = feed.visible.flatMap(\.images)
+    print("INFO media in merged feed: \(media.filter { !$0.isVideo }.count) photos, \(media.filter(\.isVideo).count) videos; "
+          + "polls \(feed.visible.filter { $0.poll != nil }.count), quotes \(feed.visible.filter { $0.quote != nil }.count), "
+          + "links \(feed.visible.filter { $0.link != nil }.count), matches \(feed.visible.filter { $0.match != nil }.count)")
+    do {
+        let profile = try await teswirler.profile(username: feed.visible.first { $0.key.site == .teswirler }?.author.username ?? "x")
+        _ = try await teswirler.startConversation(with: profile)
+        check("teswirler new chat needs session", false)
+    } catch { check("teswirler new chat needs session", (error as? APIError) == .signInRequired) }
+
     // 3. Writes without a session must be refused locally, never sent
     do {
         _ = try await teswirler.publish(PikirDraft(site: .teswirler, text: "test"))
@@ -105,6 +146,10 @@ func main() async {
         _ = try await teswirler.conversations(cursor: nil)
         check("teswirler chats need session", false)
     } catch { check("teswirler chats need session", (error as? APIError) == .signInRequired) }
+    do {
+        _ = try await makalam.conversations(cursor: nil)
+        check("makalam chats need session", false)
+    } catch { check("makalam chats need session", (error as? APIError) == .signInRequired) }
 
     for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
         do {

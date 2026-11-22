@@ -1,0 +1,304 @@
+import SwiftUI
+import AVFoundation
+
+// MARK: - Media
+
+/// Up to four photos or videos in a fixed-height grid. Every tile has its final height before any bytes
+/// arrive (no layout jumps); tapping opens the full-screen viewer at that item.
+struct ImageGrid: View {
+    @Environment(AppModel.self) private var model
+    let images: [MediaImage]
+
+    var body: some View {
+        let shown = Array(images.prefix(4))
+        let height: CGFloat = shown.count == 1 ? singleHeight(shown[0]) : (shown.count == 2 ? 160 : 130)
+        Group {
+            switch shown.count {
+            case 1:
+                tile(0, height: height)
+            case 2:
+                HStack(spacing: 4) { tile(0, height: height); tile(1, height: height) }
+            case 3:
+                HStack(spacing: 4) {
+                    tile(0, height: height * 2 + 4)
+                    VStack(spacing: 4) { tile(1, height: height); tile(2, height: height) }
+                }
+            default:
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) { tile(0, height: height); tile(1, height: height) }
+                    HStack(spacing: 4) { tile(2, height: height); tile(3, height: height) }
+                }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if images.count > 4 {
+                Text("+\(images.count - 4)")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(8)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+    }
+
+    /// One photo keeps its own shape when the site sent its size (within sane limits).
+    private func singleHeight(_ media: MediaImage) -> CGFloat {
+        guard let ratio = media.aspectRatio else { return 220 }
+        return min(max(340 / ratio, 160), 420)
+    }
+
+    private func tile(_ index: Int, height: CGFloat) -> some View {
+        let media = images[index]
+        return MediaTile(media: media, points: images.count == 1 ? 400 : 220)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .contentShape(Rectangle())
+            .onTapGesture { model.showMedia(images, at: index) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(media.isVideo ? L10n.t("a11y.video") : (media.alt ?? L10n.t("a11y.image")))
+    }
+}
+
+/// Photo (small rendition when available) or video (first frame + play badge).
+struct MediaTile: View {
+    let media: MediaImage
+    let points: CGFloat
+
+    var body: some View {
+        if media.isVideo {
+            VideoThumbnail(url: media.url, points: points)
+                .overlay {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+        } else {
+            RemoteImage(url: media.thumbURL ?? media.url, points: points)
+        }
+    }
+}
+
+/// First frame of a remote video, generated once and kept in the decoded-image cache.
+struct VideoThumbnail: View {
+    let url: URL
+    let points: CGFloat
+    @State private var image: UIImage?
+
+    init(url: URL, points: CGFloat) {
+        self.url = url
+        self.points = points
+        _image = State(initialValue: ImagePipeline.shared.memory.get(Self.key(url)))
+    }
+
+    static func key(_ url: URL) -> String { "video|" + url.absoluteString }
+
+    var body: some View {
+        Color.black
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+            }
+            .clipped()
+            .task(id: url) {
+                guard image == nil else { return }
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: points * 3, height: points * 3)
+                guard let frame = try? await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image else { return }
+                let thumb = UIImage(cgImage: frame)
+                ImagePipeline.shared.memory.set(thumb, for: Self.key(url))
+                withAnimation(.easeOut(duration: 0.15)) { image = thumb }
+            }
+    }
+}
+
+// MARK: - Repost, quote, poll, link, match
+
+/// "↻ Name repost etdi" above a reposted post; tapping opens the reposter's profile.
+struct RepostHeader: View {
+    @Environment(\.openRoute) private var openRoute
+    let author: Author
+    let site: Site
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.2.squarepath").font(.system(size: 12, weight: .semibold))
+            Text(L10n.f("post.repostedBy", author.displayName)).lineLimit(1)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(Theme.muted)
+        .contentShape(Rectangle())
+        .onTapGesture { openRoute(.profile(site, author.username)) }
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Quoted post in a bordered box; tapping opens it.
+struct QuoteCard: View {
+    @Environment(\.openRoute) private var openRoute
+    let quote: QuotedPost
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                AvatarView(url: quote.author.avatarURL, name: quote.author.displayName, size: 20)
+                Text(quote.author.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+                Text("@\(quote.author.username)").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                if let date = quote.publishedAt {
+                    Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            if let title = quote.title {
+                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.fg).lineLimit(2)
+            }
+            if !quote.text.isEmpty {
+                Text(quote.text).font(.system(size: 14)).foregroundStyle(Theme.body).lineLimit(6)
+            }
+            if let first = quote.images.first {
+                MediaTile(media: first, points: 300)
+                    .frame(maxWidth: .infinity).frame(height: 140)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { openRoute(Route.open(quote.asFeedItem)) }
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Poll results as bars (read-only: voting is a write route that has not been verified).
+struct PollView: View {
+    let poll: Poll
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(poll.options, id: \.id) { option in
+                let showResults = poll.resultsVisible && option.percent != nil
+                ZStack(alignment: .leading) {
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(option.isWinner || poll.myChoice == option.id ? Theme.accent.opacity(0.22) : Theme.surface)
+                            .frame(width: showResults ? geo.size.width * CGFloat((option.percent ?? 0) / 100) : geo.size.width)
+                    }
+                    HStack(spacing: 6) {
+                        Text(option.text).font(.system(size: 14, weight: option.isWinner ? .semibold : .regular))
+                            .foregroundStyle(Theme.fg).lineLimit(2)
+                        if poll.myChoice == option.id {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.accent)
+                                .accessibilityLabel(L10n.t("poll.yourVote"))
+                        }
+                        Spacer(minLength: 4)
+                        if showResults, let percent = option.percent {
+                            Text("\(Int(percent.rounded()))%").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+                .frame(height: 32)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border, lineWidth: 1))
+            }
+            Text(footer).font(.system(size: 12)).foregroundStyle(Theme.muted)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footer: String {
+        var parts: [String] = []
+        if let total = poll.totalVotes { parts.append(L10n.f("poll.votes", total)) }
+        if poll.isEnded || (poll.endsAt.map { $0 < Date() } ?? false) {
+            parts.append(L10n.t("poll.ended"))
+        } else if let ends = poll.endsAt {
+            parts.append(L10n.f("poll.endsIn", RelativeTime.short(ends)))
+        }
+        if !poll.resultsVisible { parts.append(L10n.t("poll.hidden")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Link card with domain, title and image; opens the link (profiles of the two sites open in the app).
+struct LinkCardView: View {
+    @Environment(\.openURL) private var openURL
+    let link: LinkPreview
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let image = link.imageURL {
+                RemoteImage(url: image, points: 88).frame(width: 88, height: 72)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(link.domain ?? link.url.host ?? "").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                Text(link.title ?? link.url.absoluteString).font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.fg).lineLimit(2)
+            }
+            .padding(.horizontal, 10)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.trailing, 10)
+        }
+        .frame(minHeight: 56)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { openURL(link.url) }
+        .accessibilityAddTraits(.isLink)
+    }
+}
+
+/// Football match attached to a Makalam post.
+struct MatchCardView: View {
+    let match: MatchCard
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let competition = match.competition {
+                Text(competition).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            HStack(spacing: 10) {
+                team(match.home, match.homeLogo, alignment: .trailing)
+                VStack(spacing: 2) {
+                    if let home = match.homeScore, let away = match.awayScore {
+                        Text("\(home) : \(away)").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.fg).monospacedDigit()
+                    } else {
+                        Text("–").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.muted)
+                    }
+                    if let label = match.statusLabel {
+                        Text(label).font(.system(size: 12, weight: match.isLive ? .semibold : .regular))
+                            .foregroundStyle(match.isLive ? Theme.danger : Theme.muted)
+                    }
+                }
+                .frame(minWidth: 64)
+                team(match.away, match.awayLogo, alignment: .leading)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func team(_ name: String, _ logo: URL?, alignment: HorizontalAlignment) -> some View {
+        HStack(spacing: 6) {
+            if alignment == .leading, let logo { RemoteImage(url: logo, points: 22, fill: false, placeholder: .clear).frame(width: 22, height: 22) }
+            Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+            if alignment == .trailing, let logo { RemoteImage(url: logo, points: 22, fill: false, placeholder: .clear).frame(width: 22, height: 22) }
+        }
+        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
+    }
+}
+
+/// Everything attached to a post below its text, in the order the sites show it.
+struct PostAttachments: View {
+    let item: FeedItem
+
+    var body: some View {
+        if !item.images.isEmpty { ImageGrid(images: item.images).padding(.top, 6) }
+        if let poll = item.poll { PollView(poll: poll).padding(.top, 6) }
+        if let match = item.match { MatchCardView(match: match).padding(.top, 6) }
+        if let link = item.link, item.images.isEmpty { LinkCardView(link: link).padding(.top, 6) }
+        if let quote = item.quote { QuoteCard(quote: quote).padding(.top, 6) }
+    }
+}

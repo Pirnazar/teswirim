@@ -106,22 +106,42 @@ public actor TeswirlerClient: SiteClient {
                avatarURL: j?["avatar"]?.url)
     }
 
+    /// `images: [{url, type: IMAGE|VIDEO}]`; videos are mp4 files on the same storage.
     static func images(_ j: JSONValue?) -> [MediaImage] {
         (j?.array ?? []).compactMap { entry in
-            if let s = entry.url { return MediaImage(url: s) }
+            if let s = entry.url { return MediaImage(url: s, kind: mediaKind(nil, url: s)) }
             guard let url = entry["url"]?.url else { return nil }
-            if let type = entry["type"]?.text, type.uppercased() != "IMAGE" { return nil } // videos are not rendered natively
-            return MediaImage(url: url, width: entry["width"]?.int, height: entry["height"]?.int, alt: entry["alt"]?.text)
+            return MediaImage(url: url, width: entry["width"]?.int, height: entry["height"]?.int, alt: entry["alt"]?.text,
+                              kind: mediaKind(entry["type"]?.text, url: url))
         }
+    }
+
+    static func mediaKind(_ type: String?, url: URL) -> MediaKind {
+        if let type { return type.uppercased() == "VIDEO" ? .video : .image }
+        return ["mp4", "mov", "m4v", "webm"].contains(url.pathExtension.lowercased()) ? .video : .image
+    }
+
+    /// `poll: {id, totalVotes, myVoteOptionId, options: [{id, text, votesCount}]}`.
+    static func poll(_ j: JSONValue?) -> Poll? {
+        guard let j, let options = j["options"]?.array, !options.isEmpty else { return nil }
+        let mapped = options.compactMap { o -> Poll.Option? in
+            guard let id = o["id"]?.text else { return nil }
+            return Poll.Option(id: id, text: o["text"]?.text ?? "", votes: o.first("votesCount", "votes")?.int)
+        }
+        let poll = Poll(options: mapped, totalVotes: j["totalVotes"]?.int, endsAt: j.first("endsAt", "expiresAt")?.date,
+                        isEnded: j["isEnded"]?.bool ?? false, myChoice: j["myVoteOptionId"]?.text)
+        return poll.withPercentages()
     }
 
     static func pikir(_ j: JSONValue) -> FeedItem? {
         guard let id = j["id"]?.text, let date = j["createdAt"]?.date else { return nil }
-        return FeedItem(
+        var item = FeedItem(
             key: ItemKey(site: .teswirler, id: id), kind: .pikir, author: author(j["author"]), publishedAt: date,
             text: j["content"]?.string ?? "", images: images(j["images"]),
             likeCount: j["likesCount"]?.int, replyCount: j["commentsCount"]?.int,
             webURL: web.appendingPathComponent("pikirler").appendingPathComponent(id), detailRef: id)
+        item.poll = poll(j["poll"])
+        return item
     }
 
     static func blog(_ j: JSONValue) -> FeedItem? {
@@ -136,11 +156,58 @@ public actor TeswirlerClient: SiteClient {
 
     static func comment(_ j: JSONValue) -> Comment? {
         guard let id = j["id"]?.text else { return nil }
-        var images: [MediaImage] = []
-        if let url = j["image"]?.url ?? j["image"]?["url"]?.url { images.append(MediaImage(url: url)) }
+        var images = Self.images(j["images"])
+        if let url = j["image"]?.url ?? j["image"]?["url"]?.url { images.append(MediaImage(url: url, kind: mediaKind(nil, url: url))) }
         return Comment(key: ItemKey(site: .teswirler, id: id), author: author(j["author"]), text: j["content"]?.string ?? "",
                        createdAt: j["createdAt"]?.date, likeCount: j["likesCount"]?.int, replyCount: j["repliesCount"]?.int,
                        images: images)
+    }
+
+    // MARK: - Profiles
+
+    /// `GET /users/{username}` (public). Only public fields are mapped: the response also carries e-mail and
+    /// birthday, which the app never reads or shows.
+    public func profile(username: String) async throws -> Profile {
+        let j = try await getData(path: "/users/\(username.urlPathEscaped)", query: [], auth: session.accessToken != nil)
+        guard let profile = Self.profile(j) else { throw APIError.decoding("users") }
+        return profile
+    }
+
+    static func profile(_ j: JSONValue) -> Profile? {
+        guard let username = j["username"]?.text else { return nil }
+        return Profile(
+            site: .teswirler, userID: j["id"]?.text, username: username, name: j["name"]?.text ?? "",
+            avatarURL: j["avatar"]?.url, coverURL: j["coverImage"]?.url, bio: j.first("bio", "about")?.text,
+            subtitle: j["address"]?.text, followers: j["followersCount"]?.int, following: j["followingCount"]?.int,
+            posts: j.first("teswirsCount", "postsCount")?.int, articles: j["blogsCount"]?.int, badge: j["badge"]?["name"]?.text,
+            tabs: [.posts, .articles], webURL: URL(string: web.absoluteString + "/@" + username.urlPathEscaped) ?? web)
+    }
+
+    /// `GET /pikirler/user/{u}` and `/blogs/user/{u}`: `{items, hasMore}`, paged with `skip` (checked live).
+    public func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let path = tab == .articles ? "/blogs/user/" : "/pikirler/user/"
+        let data = try await getData(path: path + username.urlPathEscaped,
+                                     query: [.init(name: "take", value: String(Self.pageSize)), .init(name: "skip", value: String(skip))],
+                                     auth: session.accessToken != nil)
+        let rows = data.listItems
+        let items = rows.compactMap(tab == .articles ? Self.blog : Self.pikir)
+        let more = data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)
+        return SourcePage(items: items, nextCursor: more ? String(skip + rows.count) : nil, hasMore: more,
+                          oldestDate: items.map(\.publishedAt).min())
+    }
+
+    /// `POST /conversations/with/{userId}`, the call behind "Hat ýaz" on the site (found in its web client).
+    public func startConversation(with profile: Profile) async throws -> Conversation {
+        guard let userID = profile.userID else { throw APIError.decoding("user id") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent("with").appendingPathComponent(userID)
+        let data = try await sendAuthorized(.json("POST", url, body: .object([:])))
+        guard var conversation = Self.conversation(data, me: session.account?.userID) else { throw APIError.decoding("conversation") }
+        if conversation.peer == nil {
+            conversation.peer = Author(id: userID, username: profile.username, name: profile.name, avatarURL: profile.avatarURL)
+            conversation.title = profile.displayName
+        }
+        return conversation
     }
 
     // MARK: - Session
@@ -268,7 +335,10 @@ public actor TeswirlerClient: SiteClient {
         let title = isGroup ? (j["name"]?.text ?? people.map { author($0).displayName }.joined(separator: ", "))
                             : (peer?.displayName ?? j["name"]?.text ?? "?")
         let last = j["lastMessage"]
-        let lastText: String? = (last?["isDeleted"]?.bool == true) ? nil : (last?["content"]?.text ?? last?["attachmentType"]?.text.map { "[\($0.lowercased())]" })
+        let lastText: String? = (last?["isDeleted"]?.bool == true) ? L10n.t("chat.deleted")
+            : (last?["content"]?.text ?? last?["attachmentType"]?.text.map {
+                L10n.t($0.uppercased() == "VIDEO" ? "chat.attachment.video" : "chat.attachment.photo")
+            })
         return Conversation(
             key: ConversationKey(site: .teswirler, id: id), title: title, peer: isGroup ? nil : peer,
             lastMessageText: lastText,
@@ -298,13 +368,27 @@ public actor TeswirlerClient: SiteClient {
         return MessagePage(messages: messages, olderCursor: older)
     }
 
+    /// Fields as the site's own `normalizeMessage`: `content`, `attachmentUrl` + `attachmentType` (IMAGE|VIDEO),
+    /// `deletedAt`, `sender`, `reactions`, `parentMessage`.
     static func message(_ j: JSONValue, in conversation: ConversationKey, me: String?) -> ChatMessage? {
         guard let id = j["id"]?.text else { return nil }
         let sender = j["senderId"]?.text ?? j["sender"]?["id"]?.text
-        let deleted = j["isDeleted"]?.bool == true
-        let text = deleted ? L10n.t("chat.deleted") : (j["content"]?.string ?? j["attachmentType"]?.text.map { "[\($0.lowercased())]" } ?? "")
+        let deleted = j["isDeleted"]?.bool == true || (j["deletedAt"].map { !$0.isNull } ?? false)
+        var attachments: [MediaImage] = []
+        if !deleted, let url = j["attachmentUrl"]?.url {
+            attachments.append(MediaImage(url: url, kind: mediaKind(j["attachmentType"]?.text, url: url)))
+        }
+        let text = deleted ? L10n.t("chat.deleted") : (j["content"]?.string ?? "")
+        let parent = j["parentMessage"].flatMap { p -> ReplyPreview? in
+            guard p.object != nil else { return nil }
+            let body = p["content"]?.string ?? (p["attachmentType"]?.text.map { $0.uppercased() == "VIDEO" ? "🎬" : "📷" } ?? "")
+            return ReplyPreview(senderName: p["sender"].map { author($0).displayName }, text: body)
+        }
         return ChatMessage(id: id, conversation: conversation, text: text, createdAt: j["createdAt"]?.date,
-                           isMine: sender != nil && sender == me, senderName: j["sender"].map { author($0).displayName })
+                           isMine: sender != nil && sender == me, senderName: j["sender"].map { author($0).displayName },
+                           attachments: attachments, replyTo: parent,
+                           reactions: Reaction.grouped(j["reactions"]?.array ?? [], me: me),
+                           isDeleted: deleted, senderUsername: j["sender"]?["username"]?.text)
     }
 
     /// Not idempotent on the server: never retried automatically after an uncertain outcome.

@@ -15,6 +15,7 @@ struct ChatsScreen: View {
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
+        .routing { route in router.path.append(route) }
     }
 }
 

@@ -86,6 +86,23 @@
         }
       }
     },
+    "a11y.video": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wideo"
+          }
+        }
+      }
+    },
     "accounts.signOut": {
       "extractionState": "manual",
       "localizations": {
@@ -150,6 +167,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ýap"
+          }
+        }
+      }
+    },
+    "action.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Göçür"
           }
         }
       }
@@ -296,13 +330,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "У Makalam нет публичного API. Вход работает через форму входа сайта. Публикация и сообщения идут через внутренние веб-маршруты и ещё не проверены на тестовом аккаунте, поэтому временно отключены."
+            "value": "У Makalam нет публичного API для публикации. Вход и сообщения работают через API сайта. Публикация постов идёт через внутренние веб-маршруты и ещё не проверена на тестовом аккаунте, поэтому временно отключена."
           }
         },
         "tk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Makalam-yň açyk API-si ýok. Giriş saýtyň giriş formasy arkaly işleýär. Çap etmek we hatlar içki web-ýollar arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen."
+            "value": "Makalam-yň çap etmek üçin açyk API-si ýok. Giriş we hatlar saýtyň API-si arkaly işleýär. Ýazgy çap etmek içki web-ýollar arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen."
           }
         }
       }
@@ -426,6 +460,57 @@
         }
       }
     },
+    "chat.attachment.photo": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📷 Фото"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📷 Surat"
+          }
+        }
+      }
+    },
+    "chat.attachment.video": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🎬 Видео"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🎬 Wideo"
+          }
+        }
+      }
+    },
+    "chat.attachment.voice": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🎤 Голосовое сообщение"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🎤 Ses haty"
+          }
+        }
+      }
+    },
     "chat.deleted": {
       "extractionState": "manual",
       "localizations": {
@@ -443,6 +528,23 @@
         }
       }
     },
+    "chat.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сообщений пока нет"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entek hat ýok"
+          }
+        }
+      }
+    },
     "chat.older": {
       "extractionState": "manual",
       "localizations": {
@@ -456,6 +558,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Öňki hatlar"
+          }
+        }
+      }
+    },
+    "chat.openProfile": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть профиль: %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ profilini aç"
           }
         }
       }
@@ -511,6 +630,40 @@
         }
       }
     },
+    "chat.start.makalam": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый диалог на Makalam пока можно начать только на сайте"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makalam-da täze söhbetdeşligi diňe saýtda açyp bolýar"
+          }
+        }
+      }
+    },
+    "chat.start.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом сайте нельзя начать диалог"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtda täze söhbetdeşlik açyp bolmaýar"
+          }
+        }
+      }
+    },
     "chat.status.sending": {
       "extractionState": "manual",
       "localizations": {
@@ -558,6 +711,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serwer jogap bermedi"
+          }
+        }
+      }
+    },
+    "chat.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сегодня"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şu gün"
+          }
+        }
+      }
+    },
+    "chat.userMismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На сайте открыт другой аккаунт. Повторите или войдите заново."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saýtda başga hasap açyk. Täzeden synanyşyň ýa-da hasaba gaýtadan giriň."
+          }
+        }
+      }
+    },
+    "chat.yesterday": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вчера"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düýn"
           }
         }
       }
@@ -1820,6 +2024,91 @@
         }
       }
     },
+    "poll.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершён"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamamlandy"
+          }
+        }
+      }
+    },
+    "poll.endsIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершится: %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamamlanýar: %@"
+          }
+        }
+      }
+    },
+    "poll.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Результаты видны после голосования"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Netijeler ses berlenden soň görünýär"
+          }
+        }
+      }
+    },
+    "poll.votes": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голосов: %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d ses"
+          }
+        }
+      }
+    },
+    "poll.yourVote": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш голос"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siziň sesiňiz"
+          }
+        }
+      }
+    },
     "post.isReply": {
       "extractionState": "manual",
       "localizations": {
@@ -1854,6 +2143,23 @@
         }
       }
     },
+    "post.repostedBy": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Репост: %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ repost etdi"
+          }
+        }
+      }
+    },
     "post.title": {
       "extractionState": "manual",
       "localizations": {
@@ -1867,6 +2173,244 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pikir"
+          }
+        }
+      }
+    },
+    "profile.articles": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "статей"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "makala"
+          }
+        }
+      }
+    },
+    "profile.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока ничего нет"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entek hiç zat ýok"
+          }
+        }
+      }
+    },
+    "profile.followers": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "подписчиков"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yzarlaýjy"
+          }
+        }
+      }
+    },
+    "profile.following": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "подписок"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yzarlaýar"
+          }
+        }
+      }
+    },
+    "profile.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Написать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hat ýaz"
+          }
+        }
+      }
+    },
+    "profile.openOnSite": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть на %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ saýtynda aç"
+          }
+        }
+      }
+    },
+    "profile.posts": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "постов"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pikir"
+          }
+        }
+      }
+    },
+    "profile.private": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрытый аккаунт: посты видят только подписчики."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu hasap ýapyk: ýazgylary diňe yzarlaýjylar görýär."
+          }
+        }
+      }
+    },
+    "profile.tab.articles": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статьи"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makalalar"
+          }
+        }
+      }
+    },
+    "profile.tab.posts": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посты"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pikirler"
+          }
+        }
+      }
+    },
+    "profile.tab.replies": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответы"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogaplar"
+          }
+        }
+      }
+    },
+    "profile.tab.reposts": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Репосты"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repostlar"
+          }
+        }
+      }
+    },
+    "profile.tabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разделы"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bölümler"
+          }
+        }
+      }
+    },
+    "profile.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом сайте профиль недоступен"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtda profili görüp bolmaýar"
           }
         }
       }

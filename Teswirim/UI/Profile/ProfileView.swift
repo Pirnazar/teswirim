@@ -1,0 +1,266 @@
+import SwiftUI
+
+/// Public profile of a user on one site: header, counters, tabs (posts / articles on Teswirler;
+/// posts / replies / reposts on Makalam) and "write a message" when that site's chats allow it.
+struct ProfileView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
+    let site: Site
+    let username: String
+
+    @State private var profile: Profile?
+    @State private var error: String?
+    @State private var tab: ProfileTab = .posts
+    @State private var items: [FeedItem] = []
+    @State private var cursor: String?
+    @State private var itemsError: String?
+    @State private var loadingItems = false
+    @State private var startingChat = false
+    @State private var chatError: String?
+
+    private var client: SiteClient? { model.clients[site] }
+
+    var body: some View {
+        List {
+            Group {
+                if let profile {
+                    ProfileHeader(profile: profile, canMessage: canMessage(profile), startingChat: startingChat,
+                                  chatError: chatError) { Task { await startChat(profile) } }
+                } else if let error {
+                    VStack(spacing: 12) {
+                        Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                        Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                    }
+                    .frame(maxWidth: .infinity).padding(32)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(40)
+                }
+            }
+            .feedRow()
+
+            if let profile {
+                if !profile.canViewContent {
+                    Label(L10n.t("profile.private"), systemImage: "lock")
+                        .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity).padding(32)
+                        .feedRow()
+                } else {
+                    if profile.tabs.count > 1 {
+                        Picker(L10n.t("profile.tabs"), selection: $tab) {
+                            ForEach(profile.tabs, id: \.self) { Text(L10n.t("profile.tab.\($0.rawValue)")).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, Theme.Metrics.rowPadding)
+                        .padding(.vertical, 10)
+                        .feedRow()
+                        Hairline().feedRow()
+                    }
+                    ForEach(items) { item in
+                        FeedRow(item: item) { openRoute(Route.open(item)) }
+                            .contextMenu {
+                                ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                            }
+                            .feedRow()
+                            .onAppear { if item.key == items.last?.key { Task { await loadItems(reset: false) } } }
+                    }
+                    itemsFooter.frame(maxWidth: .infinity).feedRow()
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
+        .background(Theme.bg)
+        .navigationTitle(profile?.displayName ?? "@\(username)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: profile?.webURL ?? site.webBase) { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(L10n.t("action.share"))
+            }
+        }
+        .refreshable { await load() }
+        .task { if profile == nil { await load() } }
+        .onChange(of: tab) { _, _ in Task { await loadItems(reset: true) } }
+    }
+
+    @ViewBuilder
+    private var itemsFooter: some View {
+        if loadingItems {
+            ProgressView().padding(24)
+        } else if let itemsError {
+            VStack(spacing: 8) {
+                Text(itemsError).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                Button(L10n.t("action.retry")) { Task { await loadItems(reset: items.isEmpty) } }
+                    .buttonStyle(PillButtonStyle(kind: .secondary))
+            }
+            .padding(20)
+        } else if items.isEmpty {
+            EmptyStateView(systemImage: tab == .reposts ? "arrow.2.squarepath" : "text.bubble", title: L10n.t("profile.empty"))
+        } else if cursor != nil {
+            Button(L10n.t("feed.more")) { Task { await loadItems(reset: false) } }
+                .buttonStyle(PillButtonStyle(kind: .secondary)).padding(20)
+        } else {
+            Text(L10n.t("feed.end")).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(24)
+        }
+    }
+
+    // MARK: Loading
+
+    private func load() async {
+        guard let client else { return }
+        do {
+            let loaded = try await client.profile(username: username)
+            profile = loaded
+            error = nil
+            if !loaded.tabs.contains(tab) { tab = loaded.tabs.first ?? .posts }
+            if tab == .posts, let first = loaded.firstPage {
+                items = first.items
+                cursor = first.nextCursor
+                itemsError = nil
+            } else if loaded.canViewContent {
+                await loadItems(reset: true)
+            }
+        } catch {
+            self.error = APIError.from(error).userMessage
+        }
+    }
+
+    private func loadItems(reset: Bool) async {
+        guard let client, !loadingItems, profile?.canViewContent == true else { return }
+        if !reset && cursor == nil { return }
+        let requested = tab
+        loadingItems = true
+        defer { loadingItems = false }
+        do {
+            let page = try await client.profileItems(username: username, tab: requested, cursor: reset ? nil : cursor)
+            guard requested == tab else { return } // the tab changed meanwhile
+            if reset {
+                items = page.items
+            } else {
+                let known = Set(items.map(\.key))
+                items += page.items.filter { !known.contains($0.key) }
+            }
+            cursor = page.nextCursor
+            itemsError = nil
+        } catch {
+            if reset { items = [] }
+            itemsError = APIError.from(error).userMessage
+        }
+    }
+
+    // MARK: Chat
+
+    private func canMessage(_ profile: Profile) -> Bool {
+        guard let account = model.account(site), account.username.lowercased() != profile.username.lowercased(),
+              let client, client.capabilities.chats.isAvailable else { return false }
+        return site == .teswirler ? profile.userID != nil : (profile.conversationID != nil || profile.canMessage)
+    }
+
+    private func startChat(_ profile: Profile) async {
+        guard let client, !startingChat else { return }
+        startingChat = true
+        defer { startingChat = false }
+        do {
+            let conversation = try await client.startConversation(with: profile)
+            chatError = nil
+            openRoute(.conversation(conversation))
+        } catch {
+            chatError = APIError.from(error).userMessage
+        }
+    }
+}
+
+private struct ProfileHeader: View {
+    @Environment(\.openURL) private var openURL
+    let profile: Profile
+    let canMessage: Bool
+    let startingChat: Bool
+    let chatError: String?
+    let message: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .bottomLeading) {
+                Group {
+                    if let cover = profile.coverURL {
+                        RemoteImage(url: cover, points: 430)
+                    } else {
+                        Theme.surface
+                    }
+                }
+                .frame(height: 110)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                AvatarView(url: profile.avatarURL, name: profile.displayName, size: 76)
+                    .overlay(Circle().stroke(Theme.bg, lineWidth: 3))
+                    .offset(y: 38)
+                    .padding(.leading, Theme.Metrics.rowPadding)
+            }
+            .padding(.bottom, 38)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(profile.displayName).font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.fg)
+                    SourceBadge(site: profile.site)
+                    if profile.isPrivate { Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                }
+                HStack(spacing: 6) {
+                    Text("@\(profile.username)").font(.system(size: 15)).foregroundStyle(Theme.muted)
+                    if let badge = profile.badge {
+                        Text(badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.accent.opacity(0.12), in: Capsule())
+                    }
+                }
+                if let subtitle = profile.subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                }
+                if let bio = profile.bio, !bio.isEmpty {
+                    RichText(bio, site: profile.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                }
+                counters.padding(.top, 2)
+                HStack(spacing: 10) {
+                    if canMessage {
+                        Button(action: message) {
+                            HStack(spacing: 6) {
+                                if startingChat { ProgressView().controlSize(.small) }
+                                Text(L10n.t("profile.message"))
+                            }
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .primary))
+                        .disabled(startingChat)
+                    }
+                    Button(L10n.f("profile.openOnSite", profile.site.displayName)) { openURL(profile.webURL) }
+                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                }
+                .padding(.top, 4)
+                if let chatError {
+                    Text(chatError).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                }
+            }
+            .padding(.horizontal, Theme.Metrics.rowPadding)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private var counters: some View {
+        HStack(spacing: 16) {
+            counter(profile.followers, "profile.followers")
+            counter(profile.following, "profile.following")
+            counter(profile.posts, "profile.posts")
+            counter(profile.articles, "profile.articles")
+        }
+        .font(.system(size: 14))
+    }
+
+    @ViewBuilder
+    private func counter(_ value: Int?, _ key: String) -> some View {
+        if let value {
+            HStack(spacing: 4) {
+                Text("\(value)").fontWeight(.semibold).foregroundStyle(Theme.fg)
+                Text(L10n.t(key)).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+}

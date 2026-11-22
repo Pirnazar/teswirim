@@ -16,6 +16,10 @@ enum Route: Hashable {
     case post(FeedItem)
     case article(FeedItem)
     case conversation(Conversation)
+    /// Public profile, loaded from its own site.
+    case profile(Site, String)
+
+    static func open(_ item: FeedItem) -> Route { item.kind == .article ? .article(item) : .post(item) }
 }
 
 /// Per-tab navigation state, owned by the app model so it survives tab switches. (Scroll position is kept
@@ -42,6 +46,13 @@ final class AppModel {
     /// Site whose login sheet is shown.
     var loginSite: Site?
     var showAccounts = false
+    /// Full-screen photo / video viewer.
+    var viewer: MediaViewerItem?
+
+    func showMedia(_ media: [MediaImage], at index: Int) {
+        guard media.indices.contains(index) else { return }
+        viewer = MediaViewerItem(media: media, index: index)
+    }
 
     static var allowUnverifiedMakalam: Bool {
         #if DEBUG

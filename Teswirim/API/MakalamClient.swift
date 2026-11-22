@@ -16,10 +16,12 @@ import FoundationNetworking
 /// Sign-in posts the web sign-in form to the `routes/login` action (fields and response shape checked
 /// against the live page and its route module) and keeps the Django cookie session in Keychain.
 ///
-/// Publishing (`POST /posts/action {intent:create, key}`), photo upload (`POST /posts/upload`) and chats
-/// (`/chat-api/*`) were reconstructed from the web client but not exercised with a test account. They are
-/// cookie + CSRF web routes rather than an API, so they stay disabled unless `allowUnverifiedWrites` is set
-/// (DEBUG verification switch in the app).
+/// Chats use the site's own chat API (`/chat-api/*`, the endpoints and fields of its `api-*.js` module),
+/// with the numeric chat user id from `POST /chat-api/realtime/token` in `X-Chat-User`.
+///
+/// Publishing (`POST /posts/action {intent:create, key}`) and photo upload (`POST /posts/upload`) were
+/// reconstructed from the web client but not exercised with a test account, so they stay disabled unless
+/// `allowUnverifiedWrites` is set (DEBUG verification switch in the app).
 public actor MakalamClient: SiteClient {
     public nonisolated let site: Site = .makalam
     public nonisolated let capabilities: SiteCapabilities
@@ -40,7 +42,7 @@ public actor MakalamClient: SiteClient {
             googleLogin: .unavailable("caps.makalam.google"),
             publish: unverified,
             photos: unverified,
-            chats: unverified,
+            chats: .available,
             textLimit: 500,          // root loader `postRules.post_max_length`
             maxImages: 6,            // `postRules.images_per_post`
             maxImageBytes: 10 * 1024 * 1024, // `postRules.post_image_max_size_mb`
@@ -104,9 +106,10 @@ public actor MakalamClient: SiteClient {
         return feed
     }
 
-    static func page(from feed: JSONValue, kind: ContentKind) -> SourcePage {
-        let posts = (feed["items"]?.array ?? []).compactMap { $0["post"] }.filter { $0["placeholder"]?.bool != true }
-        let items = posts.compactMap(Self.item).filter { $0.kind == kind }
+    static func page(from feed: JSONValue, kind: ContentKind?) -> SourcePage {
+        let entries = (feed["items"]?.array ?? []).filter { $0["post"]?["placeholder"]?.bool != true && $0["post"] != nil }
+        let posts = entries.compactMap { $0["post"] }
+        let items = entries.compactMap(Self.item(entry:)).filter { kind == nil || $0.kind == kind }
         let next = feed["next"]?.text
         return SourcePage(items: items, nextCursor: next, hasMore: next != nil,
                           oldestDate: posts.compactMap { $0["published_date"]?.date }.min())
@@ -116,7 +119,7 @@ public actor MakalamClient: SiteClient {
         let root = try await loader(item.detailRef)
         guard let data = TurboStream.routeData(root, route: "routes/posts/thread"),
               let thread = data["thread"] else { throw APIError.decoding("routes/posts/thread") }
-        let post = thread["post"].flatMap(Self.item) ?? item
+        let post = thread["post"].flatMap { Self.item($0) } ?? item
         return PostThread(post: post, replies: Self.replies(thread["replies"], fallbackNext: data["next"]))
     }
 
@@ -178,11 +181,64 @@ public actor MakalamClient: SiteClient {
                       name: j?["name"]?.text ?? composed, avatarURL: j?["avatar"]?.url)
     }
 
+    /// `images: [{url, width, height, alt, small: {url, width}}]`; `small` is used for feed tiles.
     static func images(_ j: JSONValue?) -> [MediaImage] {
         (j?.array ?? []).compactMap { e in
             guard let url = absolute(e["url"]?.text) else { return nil }
-            return MediaImage(url: url, width: e["width"]?.int, height: e["height"]?.int, alt: e["alt"]?.text)
+            return MediaImage(url: url, width: e["width"]?.int, height: e["height"]?.int, alt: e["alt"]?.text,
+                              kind: .image, thumbURL: absolute(e["small"]?["url"]?.text))
         }
+    }
+
+    /// Feed entry `{post, context, reason, reposted_by, reposted_date}` (profile "reposts" tab, following feed).
+    static func item(entry: JSONValue) -> FeedItem? {
+        guard let post = entry["post"], var item = item(post) else { return nil }
+        if let by = entry["reposted_by"], by.object != nil {
+            item.repostedBy = author(by)
+            item.repostedAt = entry["reposted_date"]?.date
+        }
+        return item
+    }
+
+    static func quote(_ q: JSONValue?) -> QuotedPost? {
+        guard let q, q.object != nil, q["placeholder"]?.bool != true, let id = q["id"]?.text,
+              let path = q["path"]?.text, let url = absolute(path) else { return nil }
+        let article = q["article"].flatMap { $0.object != nil ? $0 : nil }
+        return QuotedPost(key: ItemKey(site: .makalam, id: id), author: author(q["author"]),
+                          text: article?["excerpt"]?.string ?? q["content"]?.string ?? "", title: article?["title"]?.text,
+                          images: images(q["images"]), publishedAt: q["published_date"]?.date,
+                          webURL: article.flatMap { absolute($0["path"]?.text) } ?? url,
+                          detailRef: article?["path"]?.text ?? path, isArticle: article != nil)
+    }
+
+    /// Fields read by the site's poll component: `options[{id, text, percent, is_winner}]`, `total_votes`,
+    /// `ends_at`, `is_ended`, `results_visible`, `choice`.
+    static func poll(_ p: JSONValue?) -> Poll? {
+        guard let p, let options = p["options"]?.array, !options.isEmpty else { return nil }
+        let mapped = options.compactMap { o -> Poll.Option? in
+            guard let id = o["id"]?.text else { return nil }
+            return Poll.Option(id: id, text: o["text"]?.text ?? "", votes: o.first("votes", "votes_count")?.int,
+                               percent: o["percent"].flatMap { $0.isNull ? nil : $0.string.flatMap(Double.init) },
+                               isWinner: o["is_winner"]?.bool ?? false)
+        }
+        return Poll(options: mapped, totalVotes: p["total_votes"]?.int, endsAt: p["ends_at"]?.date,
+                    isEnded: p["is_ended"]?.bool ?? false, resultsVisible: p["results_visible"]?.bool ?? true,
+                    myChoice: p["choice"]?.text).withPercentages()
+    }
+
+    static func link(_ l: JSONValue?) -> LinkPreview? {
+        guard let l, let url = l["url"]?.url else { return nil }
+        return LinkPreview(url: url, domain: l["domain"]?.text ?? url.host, title: l["title"]?.text, imageURL: absolute(l["image"]?.text))
+    }
+
+    static func match(_ m: JSONValue?) -> MatchCard? {
+        guard let m, let home = m["home"]?["name"]?.text, let away = m["away"]?["name"]?.text else { return nil }
+        let live = m["is_live"]?.bool ?? false
+        let label = live ? m["minute_label"]?.text : (m["status"]?.text == "finished" || m["status"]?.text == "ft"
+                                                        ? nil : m["local_time_at"]?.text)
+        return MatchCard(competition: m["competition"]?["name"]?.text, home: home, away: away,
+                         homeLogo: absolute(m["home"]?["logo"]?.text), awayLogo: absolute(m["away"]?["logo"]?.text),
+                         statusLabel: label, isLive: live, homeScore: m["home_score"]?.int, awayScore: m["away_score"]?.int)
     }
 
     static func item(_ post: JSONValue) -> FeedItem? {
@@ -196,11 +252,16 @@ public actor MakalamClient: SiteClient {
                 likeCount: post["like_count"]?.int, replyCount: post["reply_count"]?.int, readMinutes: article["read_minutes"]?.int,
                 webURL: articleURL, detailRef: articlePath)
         }
-        return FeedItem(
+        var item = FeedItem(
             key: ItemKey(site: .makalam, id: id), kind: .pikir, author: author(post["author"]), publishedAt: date,
             text: post["content"]?.string ?? "", images: images(post["images"]),
             likeCount: post["like_count"]?.int, replyCount: post["reply_count"]?.int,
             webURL: url, detailRef: path, isReply: !(post["parent"]?.isNull ?? true))
+        item.quote = quote(post["quote"])
+        item.poll = poll(post["poll"])
+        if post["link_card_off"]?.bool != true { item.link = link(post["link_preview"]) }
+        item.match = match(post["match"])
+        return item
     }
 
     static func comment(_ post: JSONValue) -> Comment? {
@@ -250,6 +311,7 @@ public actor MakalamClient: SiteClient {
         http.clearCookies()
         session = StoredSession()
         sessionChecked = false
+        chatUserID = nil
         // 1. Login route loader: sets the `csrftoken` cookie and returns the form token.
         let page = try await loader("/login/")
         guard let token = TurboStream.routeData(page, route: "routes/login")?["csrfToken"]?.text
@@ -313,6 +375,7 @@ public actor MakalamClient: SiteClient {
         }
         http.clearCookies()
         session = StoredSession()
+        chatUserID = nil
         vault.clear()
     }
 
@@ -390,48 +453,98 @@ public actor MakalamClient: SiteClient {
         let root = try await loader("/@\(username.urlPathEscaped)/")
         let posts = TurboStream.routeData(root, route: "routes/profile-or-article")?["posts"]?["items"]?.array ?? []
         let wanted = normalizedPostText(draft.text)
-        return posts.compactMap { $0["post"] }.compactMap(Self.item).first {
+        return posts.compactMap { $0["post"] }.compactMap { Self.item($0) }.first {
             $0.publishedAt >= since.addingTimeInterval(-120) && normalizedPostText($0.text) == wanted
         }
     }
 
-    // MARK: - Chats (unverified)
+    // MARK: - Chats (`/chat-api`, the site's own chat API module `api-*.js`)
 
-    private func chatRequest(_ method: String, _ path: String, body: JSONValue? = nil, query: [URLQueryItem] = []) async throws -> JSONValue {
-        try requireWrites()
-        guard let account = session.account else { throw APIError.signInRequired }
+    /// Numeric chat user id the server binds writes to (`X-Chat-User`). The web client takes it from the
+    /// `sub` claim of `POST /chat-api/realtime/token`; a wrong value is answered with 409 `user_mismatch`.
+    private var chatUserID: Int?
+
+    private func chatUser() async throws -> Int {
+        if let chatUserID { return chatUserID }
+        let json = try await chatRequest("POST", "/realtime/token", bindUser: false)
+        guard let token = json["token"]?.text, let id = Self.jwtSubject(token) else { throw APIError.decoding("chat token") }
+        chatUserID = id
+        return id
+    }
+
+    /// `sub` of a JWT as a positive integer (same check as the web client).
+    static func jwtSubject(_ token: String) -> Int? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64), let json = try? JSONValue(data: data),
+              let sub = json["sub"]?.int, sub > 0 else { return nil }
+        return sub
+    }
+
+    private func chatRequest(_ method: String, _ path: String, body: JSONValue? = nil, query: [URLQueryItem] = [],
+                             bindUser: Bool? = nil) async throws -> JSONValue {
+        guard session.account != nil else { throw APIError.signInRequired }
         var components = URLComponents(string: Self.base.absoluteString + "/chat-api" + path)!
         if !query.isEmpty { components.queryItems = query }
         var r = URLRequest.json(method, components.url!, body: body)
-        if method != "GET" {
-            r.setValue(account.userID, forHTTPHeaderField: "X-Chat-User") // the web client binds writes to the user
-            addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/chat/")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        // Like the web client: every non-GET call carries the chat user id, except the token call itself.
+        if bindUser ?? (method != "GET") {
+            r.setValue(String(try await chatUser()), forHTTPHeaderField: "X-Chat-User")
         }
+        if method != "GET" { addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/chat/") }
         let result = try await http.send(r)
         if result.status == 401 || result.status == 403 { throw APIError.signInRequired }
+        if result.status == 409, Self.chatErrorCode(result.data) == "user_mismatch" {
+            chatUserID = nil // account changed on the site: ask for a fresh token next time
+            throw APIError.http(status: 409, message: L10n.t("chat.userMismatch"))
+        }
+        if result.status == 204 { return .null }
         return try Self.json(result)
     }
 
+    static func chatErrorCode(_ data: Data) -> String? { (try? JSONValue(data: data))?["code"]?.text }
+
+    /// `GET /conversations?folder=primary|requests&cursor` → `{results, next}`. The first page also includes the
+    /// first page of message requests, marked as such.
     public func conversations(cursor: String?) async throws -> ConversationPage {
-        let json = try await chatRequest("GET", "/conversations", query: cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
-        let list = json.listItems.compactMap(Self.conversation)
+        var query = [URLQueryItem(name: "folder", value: "primary")]
+        if let cursor { query.append(.init(name: "cursor", value: cursor)) }
+        let json = try await chatRequest("GET", "/conversations", query: query)
+        var list = json.listItems.compactMap { Self.conversation($0) }
+        if cursor == nil, let requests = try? await chatRequest("GET", "/conversations", query: [.init(name: "folder", value: "requests")]) {
+            list += requests.listItems.compactMap { Self.conversation($0, isRequest: true) }
+        }
         return ConversationPage(conversations: list, nextCursor: json["next"]?.text)
     }
 
-    static func conversation(_ j: JSONValue) -> Conversation? {
+    static func conversation(_ j: JSONValue, isRequest: Bool = false) -> Conversation? {
         guard let id = j["id"]?.text else { return nil }
-        let peer = j["peer"].map { author($0) }
+        let peer = j["peer"].flatMap { $0.object != nil ? author($0) : nil }
         let last = j["last_message"]
-        let kind = j["kind"]?.text ?? ""
+        let lastText: String? = last.flatMap { m in
+            if let text = m["text"]?.string, !text.isEmpty { return text }
+            switch m["kind"]?.text {
+            case "image": return L10n.t("chat.attachment.photo")
+            case "video": return L10n.t("chat.attachment.video")
+            case "voice", "audio": return L10n.t("chat.attachment.voice")
+            case .some(let kind) where kind != "text": return "[\(kind)]"
+            default: return nil
+            }
+        }
+        let unread = j["unread_count"]?.int ?? j["unread"]?.int
         return Conversation(
             key: ConversationKey(site: .makalam, id: id), title: peer?.displayName ?? j["title"]?.text ?? "?", peer: peer,
-            lastMessageText: last?["text"]?.text ?? last?["kind"]?.text.map { "[\($0)]" },
+            lastMessageText: lastText,
             lastMessageAt: last?["created"]?.date ?? j["updated"]?.date,
             lastMessageIsMine: last?["mine"]?.bool,
-            unreadCount: j["unread_count"]?.int, hasUnread: j["has_unread"]?.bool,
-            isRequest: kind == "request" || kind == "pending")
+            unreadCount: unread, hasUnread: j["has_unread"]?.bool ?? unread.map { $0 > 0 },
+            isRequest: isRequest || j["folder"]?.text == "requests")
     }
 
+    /// `GET /conversations/{id}/messages?limit&before_seq` → `{results, has_more_before}`.
     public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
         var query = [URLQueryItem(name: "limit", value: "50")]
         if let cursor { query.append(.init(name: "before_seq", value: cursor)) }
@@ -442,14 +555,33 @@ public actor MakalamClient: SiteClient {
         return MessagePage(messages: messages, olderCursor: older)
     }
 
+    /// Message fields read by the web client: `seq`, `client_id`, `kind`, `text`, `created`, `mine`, `user`,
+    /// `attachments[{kind, url, thumb_url, width, height}]`, `reply_to`, `reactions`.
     static func message(_ j: JSONValue, in conversation: ConversationKey) -> ChatMessage? {
         let seq = j["seq"]?.int
         guard let id = j["id"]?.text ?? seq.map({ "seq:\($0)" }) else { return nil }
         let kind = j["kind"]?.text ?? "text"
-        let text = j["text"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? (kind == "text" ? "" : "[\(kind)]")
-        return ChatMessage(id: id, conversation: conversation, text: text, createdAt: j["created"]?.date,
-                           isMine: j["mine"]?.bool ?? false, senderName: j["user"]?["name"]?.text,
-                           seq: seq, clientID: j["client_id"]?.text)
+        let deleted = j["deleted"]?.bool == true || kind == "deleted" || (j["deleted_at"].map { !$0.isNull } ?? false)
+        let attachments: [MediaImage] = deleted ? [] : (j["attachments"]?.array ?? []).compactMap { a in
+            guard let url = absolute(a["url"]?.text) else { return nil }
+            let k = a["kind"]?.text ?? kind
+            return MediaImage(url: url, width: a["width"]?.int, height: a["height"]?.int,
+                              kind: k == "video" ? .video : .image, thumbURL: absolute(a["thumb_url"]?.text))
+        }
+        var text = j["text"]?.string ?? ""
+        if text.isEmpty && attachments.isEmpty && !deleted && kind != "text" { text = "[\(kind)]" }
+        let reply = j["reply_to"].flatMap { r -> ReplyPreview? in
+            guard r.object != nil else { return nil }
+            let body = r["text"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? (r["kind"]?.text == "video" ? "🎬" : "📷")
+            return ReplyPreview(senderName: (r["user"] ?? r["author"]).map { author($0).displayName }, text: body)
+        }
+        let user = j["user"] ?? j["author"]
+        return ChatMessage(id: id, conversation: conversation, text: deleted ? L10n.t("chat.deleted") : text,
+                           createdAt: j["created"]?.date, isMine: j["mine"]?.bool ?? false,
+                           senderName: user.map { author($0).displayName }, seq: seq, clientID: j["client_id"]?.text,
+                           attachments: attachments, replyTo: reply,
+                           reactions: Reaction.grouped(j["reactions"]?.array ?? [], me: nil),
+                           isDeleted: deleted, senderUsername: user?["username"]?.text)
     }
 
     /// `client_id` makes the send idempotent on the server, so a retry after an uncertain outcome is safe.
@@ -462,6 +594,7 @@ public actor MakalamClient: SiteClient {
         let json = try await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/messages", body: body)
         guard var message = Self.message(json, in: conversation) else { throw APIError.decoding("message") }
         message.isMine = true
+        message.clientID = message.clientID ?? clientID
         message.delivery = .sent
         return message
     }
@@ -469,6 +602,67 @@ public actor MakalamClient: SiteClient {
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
         guard let seq = message?.seq else { return }
         _ = try? await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/read", body: .object(["seq": .number(Double(seq))]))
+    }
+
+    // MARK: - Profiles
+
+    /// `GET /@{username}/_.data` (route `routes/profile-or-article`): `profile`, `privacy` and the first page
+    /// of the tab. Other tabs: `?tab=replies|reposts`; next pages: `/feed/page/?source={tab}&username&cursor`.
+    public func profile(username: String) async throws -> Profile {
+        let root = try await loader("/@\(username.urlPathEscaped)/")
+        guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
+              let profile = Self.profile(data) else { throw APIError.decoding("profile") }
+        return profile
+    }
+
+    static func profile(_ data: JSONValue) -> Profile? {
+        guard let p = data["profile"], let username = p["username"]?.text else { return nil }
+        let privacy = data["privacy"]
+        let first = p["first_name"]?.text ?? ""
+        let last = p["last_name"]?.text ?? ""
+        let name = p["name"]?.text ?? [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+        let canView = privacy?["can_view_content"]?.bool ?? p["can_view_content"]?.bool ?? true
+        return Profile(
+            site: .makalam, userID: p["id"]?.text, username: username, name: name, avatarURL: absolute(p["avatar"]?.text),
+            bio: p["biography"]?.text, subtitle: p["profession"]?.text,
+            followers: p["followers_count"]?.int, following: p["following_count"]?.int,
+            posts: p["ideas_count"]?.int, articles: p["articles_count"]?.int,
+            isPrivate: p["is_private"]?.bool ?? false, canViewContent: canView,
+            conversationID: (privacy?["message_conversation_id"] ?? p["message_conversation_id"])?.text,
+            canMessage: privacy?["can_message"]?.bool ?? p["can_message"]?.bool ?? false,
+            tabs: [.posts, .replies, .reposts], webURL: absolute("/@\(username)/") ?? base,
+            firstPage: canView ? data["posts"].map { page(from: $0, kind: nil) } : nil)
+    }
+
+    public func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage {
+        let source = tab == .posts || tab == .articles ? "posts" : tab.rawValue
+        if let cursor {
+            var components = URLComponents(string: Self.base.absoluteString + "/feed/page/")!
+            components.queryItems = [.init(name: "source", value: source), .init(name: "cursor", value: cursor),
+                                     .init(name: "username", value: username)]
+            let result = try await http.send(.get(components.url!))
+            let feed = try Self.json(result)
+            if feed["error"]?.bool == true { throw APIError.http(status: result.status, message: nil) }
+            return Self.page(from: feed, kind: tab == .articles ? .article : nil)
+        }
+        let root = try await loader("/@\(username.urlPathEscaped)/", query: tab == .posts ? nil : "tab=\(source)")
+        guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"), let posts = data["posts"] else {
+            throw APIError.decoding("profile posts")
+        }
+        return Self.page(from: posts, kind: tab == .articles ? .article : nil)
+    }
+
+    /// Existing conversation (`message_conversation_id`) or `POST /chat-api/conversations {username}`.
+    public func startConversation(with profile: Profile) async throws -> Conversation {
+        let peer = Author(id: profile.userID, username: profile.username, name: profile.name, avatarURL: profile.avatarURL)
+        if let id = profile.conversationID {
+            return Conversation(key: ConversationKey(site: .makalam, id: id), title: profile.displayName, peer: peer,
+                                lastMessageText: nil, lastMessageAt: nil)
+        }
+        let json = try await chatRequest("POST", "/conversations", body: .object(["username": .string(profile.username)]))
+        guard var conversation = Self.conversation(json["conversation"] ?? json) else { throw APIError.decoding("conversation") }
+        if conversation.peer == nil { conversation.peer = peer; conversation.title = profile.displayName }
+        return conversation
     }
 
     // MARK: - Notifications
@@ -493,8 +687,8 @@ public actor MakalamClient: SiteClient {
     // MARK: - Transport
 
     /// `path` is a canonical site path (`/`, `/@user/post/1`, `/slug-12/`).
-    func loader(_ path: String) async throws -> JSONValue {
-        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path))!
+    func loader(_ path: String, query: String? = nil) async throws -> JSONValue {
+        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (query.map { "?" + $0 } ?? ""))!
         let result = try await http.send(.get(url, accept: "text/x-script"))
         guard (200..<300).contains(result.status) || result.status == 202 else {
             throw APIError.http(status: result.status, message: nil)

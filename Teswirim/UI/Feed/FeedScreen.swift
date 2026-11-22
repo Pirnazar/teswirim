@@ -25,6 +25,7 @@ struct FeedScreen: View {
                     RouteView(route: route)
                 }
         }
+        .routing { route in router.path.append(route) }
     }
 }
 
@@ -35,6 +36,7 @@ struct RouteView: View {
         case .post(let item): PostDetailView(item: item)
         case .article(let item): ArticleReaderView(item: item)
         case .conversation(let conversation): ChatView(conversation: conversation)
+        case .profile(let site, let username): ProfileView(site: site, username: username)
         }
     }
 }
@@ -66,15 +68,7 @@ struct FeedList: View {
                             .feedRow()
                         }
                         ForEach(items) { item in
-                            Button {
-                                open(item.kind == .article ? .article(item) : .post(item))
-                            } label: {
-                                VStack(spacing: 0) {
-                                    if item.kind == .article { ArticleRow(item: item) } else { PostRow(item: item) }
-                                    Hairline()
-                                }
-                            }
-                            .buttonStyle(.plain)
+                            FeedRow(item: item) { open(Route.open(item)) }
                             .contextMenu {
                                 // Canonical public web link of the source site.
                                 ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
@@ -148,6 +142,23 @@ struct FeedList: View {
     }
 }
 
+/// One feed row. The row opens its post with a tap gesture rather than a Button: in a `List` a Button
+/// swallows every tap in the row, while avatars, quotes, media and links need taps of their own.
+struct FeedRow: View {
+    let item: FeedItem
+    let open: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if item.kind == .article { ArticleRow(item: item) } else { PostRow(item: item) }
+            Hairline()
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 extension View {
     /// Edge-to-edge list row in the site's style: no insets, no system separator, page background.
     func feedRow() -> some View {
@@ -160,6 +171,7 @@ extension View {
 // MARK: - Rows
 
 struct AuthorLine: View {
+    @Environment(\.openRoute) private var openRoute
     let author: Author
     let site: Site
     let date: Date
@@ -167,6 +179,7 @@ struct AuthorLine: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(author.displayName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+                .onTapGesture { openRoute(.profile(site, author.username)) }
             SourceBadge(site: site)
             Text(RelativeTime.short(date)).font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(1)
                 .accessibilityLabel(RelativeTime.full(date))
@@ -176,25 +189,33 @@ struct AuthorLine: View {
 }
 
 struct PostRow: View {
+    @Environment(\.openRoute) private var openRoute
     let item: FeedItem
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AvatarView(url: item.author.avatarURL, name: item.author.displayName)
-            VStack(alignment: .leading, spacing: 4) {
-                AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
-                if item.isReply {
-                    Text(L10n.t("post.isReply")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            if let by = item.repostedBy {
+                RepostHeader(author: by, site: item.key.site).padding(.leading, Theme.Metrics.avatar + 12)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                AvatarView(url: item.author.avatarURL, name: item.author.displayName)
+                    .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
+                    .accessibilityAddTraits(.isButton)
+                VStack(alignment: .leading, spacing: 4) {
+                    AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                    if item.isReply {
+                        Text(L10n.t("post.isReply")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    }
+                    if !item.text.isEmpty {
+                        RichText(item.text, site: item.key.site)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.body)
+                            .lineLimit(12)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    PostAttachments(item: item)
+                    CountersRow(item: item).padding(.top, 6)
                 }
-                if !item.text.isEmpty {
-                    RichText(item.text)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.body)
-                        .lineLimit(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !item.images.isEmpty { ImageGrid(images: item.images).padding(.top, 6) }
-                CountersRow(item: item).padding(.top, 6)
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
@@ -208,6 +229,7 @@ struct ArticleRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
             HStack(spacing: 8) {
                 AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 24)
                 AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
@@ -268,52 +290,15 @@ struct CompactLabelStyle: LabelStyle {
     }
 }
 
-/// Up to four images in a fixed-height grid (plain stacks, not a lazy grid nested in a lazy list:
-/// every row has its final height before the image bytes arrive).
-struct ImageGrid: View {
-    let images: [MediaImage]
-
-    var body: some View {
-        let shown = Array(images.prefix(4))
-        let height: CGFloat = shown.count == 1 ? 220 : (shown.count == 2 ? 160 : 130)
-        Group {
-            switch shown.count {
-            case 1:
-                tile(shown[0], height: height)
-            case 2:
-                HStack(spacing: 4) { tile(shown[0], height: height); tile(shown[1], height: height) }
-            case 3:
-                HStack(spacing: 4) {
-                    tile(shown[0], height: height * 2 + 4)
-                    VStack(spacing: 4) { tile(shown[1], height: height); tile(shown[2], height: height) }
-                }
-            default:
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) { tile(shown[0], height: height); tile(shown[1], height: height) }
-                    HStack(spacing: 4) { tile(shown[2], height: height); tile(shown[3], height: height) }
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
-    }
-
-    private func tile(_ image: MediaImage, height: CGFloat) -> some View {
-        RemoteImage(url: image.url, points: images.count == 1 ? 400 : 220)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .accessibilityLabel(image.alt ?? L10n.t("a11y.image"))
-    }
-}
-
 /// Plain post text with tappable links, @mentions and #tags highlighted like on makalam.com.
 struct RichText: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    let site: Site?
+    init(_ text: String, site: Site? = nil) { self.text = text; self.site = site }
 
-    var body: some View { Text(Self.attributed(text)) }
+    var body: some View { Text(Self.attributed(text, site: site)) }
 
-    static func attributed(_ text: String) -> AttributedString {
+    static func attributed(_ text: String, site: Site? = nil) -> AttributedString {
         var out = AttributedString(text)
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let ns = text as NSString
@@ -327,7 +312,12 @@ struct RichText: View {
             let ns = text as NSString
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 guard let range = Range(match.range, in: out) else { continue }
-                out[range].foregroundColor = ns.substring(with: match.range).hasPrefix("@") ? Theme.mention : Theme.accent
+                let token = ns.substring(with: match.range)
+                out[range].foregroundColor = token.hasPrefix("@") ? Theme.mention : Theme.accent
+                if token.hasPrefix("@"), let site,
+                   let link = AppLink.profile(site, String(token.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
+                    out[range].link = link
+                }
             }
         }
         return out
