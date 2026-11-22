@@ -1,0 +1,434 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Client for makalam.com.
+///
+/// Makalam has no public REST API. Its web app is a React Router (SSR) application backed by Django;
+/// page data comes from route loaders that answer `*.data` URLs with a turbo-stream payload, plus a few
+/// JSON resource routes (`/feed/page/`, `/posts/action`, `/chat-api/*`).
+///
+/// Reading uses only public, anonymous loaders that were verified with live requests:
+///  - `GET /_.data` (home `for_you` feed, first page) and `GET /feed/page/?source=for_you&cursor=` (next pages);
+///  - `GET {post.path}.data` (post + replies), `GET {article.path}_.data` (article HTML + discussion).
+///
+/// Sign-in (`POST /login/` Django form), publishing (`POST /posts/action {intent:create, key}`), photo upload
+/// (`POST /posts/upload`) and chats (`/chat-api/*`) were reconstructed from the web client but not exercised
+/// with a test account. They are cookie + CSRF web routes rather than an API, so they stay disabled unless
+/// `allowUnverifiedWrites` is set (DEBUG verification switch in the app).
+public actor MakalamClient: SiteClient {
+    public nonisolated let site: Site = .makalam
+    public nonisolated let capabilities: SiteCapabilities
+    private let allowUnverifiedWrites: Bool
+
+    static let base = URL(string: "https://makalam.com")!
+
+    private let http = SiteHTTP()
+    private let vault: SessionVault
+    private var session: StoredSession
+
+    public init(vault: SessionVault, allowUnverifiedWrites: Bool) {
+        self.vault = vault
+        self.allowUnverifiedWrites = allowUnverifiedWrites
+        let unverified: CapabilityStatus = allowUnverifiedWrites ? .available : .unverified("caps.makalam.unverified")
+        self.capabilities = SiteCapabilities(
+            login: unverified,
+            googleLogin: .unavailable("caps.makalam.google"),
+            publish: unverified,
+            photos: unverified,
+            chats: unverified,
+            textLimit: 500,          // root loader `postRules.post_max_length`
+            maxImages: 6,            // `postRules.images_per_post`
+            maxImageBytes: 10 * 1024 * 1024, // `postRules.post_image_max_size_mb`
+            lostResponseCheck: "caps.makalam.lostcheck")
+        let stored = vault.load() ?? StoredSession()
+        self.session = stored
+        if let cookies = stored.cookies { http.importCookies(cookies) }
+    }
+
+    // MARK: - Public reading
+
+    public func pikirPage(cursor: String?) async throws -> SourcePage {
+        try await feedPage(cursor: cursor, kind: .pikir)
+    }
+
+    public func articlePage(cursor: String?) async throws -> SourcePage {
+        try await feedPage(cursor: cursor, kind: .article)
+    }
+
+    /// The only anonymous listing is the ranked `for_you` feed; articles are posts with an attached
+    /// `article` object and are split into the article stream here.
+    private func feedPage(cursor: String?, kind: ContentKind) async throws -> SourcePage {
+        let feed: JSONValue
+        if let cursor {
+            var components = URLComponents(string: Self.base.absoluteString + "/feed/page/")!
+            components.queryItems = [URLQueryItem(name: "source", value: "for_you"), URLQueryItem(name: "cursor", value: cursor)]
+            let result = try await http.send(.get(components.url!))
+            feed = try Self.json(result)
+            if feed["error"]?.bool == true { throw APIError.http(status: result.status, message: nil) }
+        } else {
+            let root = try await loader("/")
+            guard let home = TurboStream.routeData(root, route: "routes/home")?["home"]?["feed"] else {
+                throw APIError.decoding("routes/home")
+            }
+            feed = home
+        }
+        return Self.page(from: feed, kind: kind)
+    }
+
+    static func page(from feed: JSONValue, kind: ContentKind) -> SourcePage {
+        let posts = (feed["items"]?.array ?? []).compactMap { $0["post"] }.filter { $0["placeholder"]?.bool != true }
+        let items = posts.compactMap(Self.item).filter { $0.kind == kind }
+        let next = feed["next"]?.text
+        return SourcePage(items: items, nextCursor: next, hasMore: next != nil,
+                          oldestDate: posts.compactMap { $0["published_date"]?.date }.min())
+    }
+
+    public func thread(for item: FeedItem) async throws -> PostThread {
+        let root = try await loader(item.detailRef)
+        guard let data = TurboStream.routeData(root, route: "routes/posts/thread"),
+              let thread = data["thread"] else { throw APIError.decoding("routes/posts/thread") }
+        let post = thread["post"].flatMap(Self.item) ?? item
+        return PostThread(post: post, replies: Self.replies(thread["replies"], fallbackNext: data["next"]))
+    }
+
+    public func moreReplies(for item: FeedItem, cursor: String) async throws -> CommentPage {
+        try await replyPage(postID: item.key.id, cursor: cursor)
+    }
+
+    private func replyPage(postID: String, cursor: String) async throws -> CommentPage {
+        var components = URLComponents(string: Self.base.absoluteString + "/posts/list")!
+        components.queryItems = [.init(name: "source", value: "replies"), .init(name: "id", value: postID),
+                                 .init(name: "sort", value: "top"), .init(name: "cursor", value: cursor)]
+        let json = try Self.json(try await http.send(.get(components.url!)))
+        let page = json["page"] ?? json
+        let rows = (page.first("results", "items")?.array ?? []).map { $0["item"] ?? $0 }
+        return CommentPage(comments: rows.compactMap(Self.comment), nextCursor: page["next"]?.text)
+    }
+
+    public func article(for item: FeedItem) async throws -> ArticleDetail {
+        let root = try await loader(item.detailRef)
+        guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
+              let article = data["article"] else { throw APIError.decoding("article") }
+        var fresh = item
+        if let title = article["title"]?.text { fresh.title = title }
+        if let banner = article["banner"]?.url { fresh.coverURL = banner }
+        if let minutes = article["read_time"]?.int { fresh.readMinutes = minutes }
+        if let url = article["url"]?.url { fresh.webURL = url }
+        let thread = data["thread"]?["thread"]
+        let postID = article["post"]?["id"]?.text ?? thread?["post"]?["id"]?.text ?? item.key.id
+        return ArticleDetail(item: fresh, html: article["content"]?.string ?? "",
+                             embeddedComments: thread.map { Self.replies($0["replies"], fallbackNext: data["thread"]?["next"]) },
+                             commentsRef: postID)
+    }
+
+    public func articleComments(_ detail: ArticleDetail, cursor: String?) async throws -> CommentPage {
+        if cursor == nil, let embedded = detail.embeddedComments { return embedded }
+        guard let cursor else { return CommentPage(comments: [], nextCursor: nil) }
+        return try await replyPage(postID: detail.commentsRef, cursor: cursor)
+    }
+
+    static func replies(_ j: JSONValue?, fallbackNext: JSONValue?) -> CommentPage {
+        let rows = j?.first("results", "items")?.array ?? []
+        return CommentPage(comments: rows.map { $0["item"] ?? $0 }.compactMap(comment),
+                           nextCursor: j?["next"]?.text ?? fallbackNext?.text)
+    }
+
+    // MARK: - Mapping (internal for tests)
+
+    static func absolute(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty else { return nil }
+        if path.hasPrefix("http") { return URL(string: path) }
+        return URL(string: base.absoluteString + (path.hasPrefix("/") ? path : "/" + path))
+    }
+
+    static func author(_ j: JSONValue?) -> Author {
+        let first = j?["first_name"]?.text ?? ""
+        let last = j?["last_name"]?.text ?? ""
+        let composed = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+        return Author(id: j?["id"]?.text, username: j?["username"]?.text ?? "?",
+                      name: j?["name"]?.text ?? composed, avatarURL: j?["avatar"]?.url)
+    }
+
+    static func images(_ j: JSONValue?) -> [MediaImage] {
+        (j?.array ?? []).compactMap { e in
+            guard let url = absolute(e["url"]?.text) else { return nil }
+            return MediaImage(url: url, width: e["width"]?.int, height: e["height"]?.int, alt: e["alt"]?.text)
+        }
+    }
+
+    static func item(_ post: JSONValue) -> FeedItem? {
+        guard let id = post["id"]?.text, let date = post["published_date"]?.date,
+              let path = post["path"]?.text, let url = absolute(path) else { return nil }
+        let article = post["article"]
+        if let article, article.object != nil, let articlePath = article["path"]?.text, let articleURL = absolute(articlePath) {
+            return FeedItem(
+                key: ItemKey(site: .makalam, id: id), kind: .article, author: author(post["author"]), publishedAt: date,
+                text: article["excerpt"]?.string ?? "", title: article["title"]?.text, coverURL: absolute(article["cover"]?.text),
+                likeCount: post["like_count"]?.int, replyCount: post["reply_count"]?.int, readMinutes: article["read_minutes"]?.int,
+                webURL: articleURL, detailRef: articlePath)
+        }
+        return FeedItem(
+            key: ItemKey(site: .makalam, id: id), kind: .pikir, author: author(post["author"]), publishedAt: date,
+            text: post["content"]?.string ?? "", images: images(post["images"]),
+            likeCount: post["like_count"]?.int, replyCount: post["reply_count"]?.int,
+            webURL: url, detailRef: path, isReply: !(post["parent"]?.isNull ?? true))
+    }
+
+    static func comment(_ post: JSONValue) -> Comment? {
+        guard let id = post["id"]?.text else { return nil }
+        return Comment(key: ItemKey(site: .makalam, id: id), author: author(post["author"]), text: post["content"]?.string ?? "",
+                       createdAt: post["published_date"]?.date, likeCount: post["like_count"]?.int,
+                       replyCount: post["reply_count"]?.int, images: images(post["images"]),
+                       replyToUsername: post["reply_to"]?["username"]?.text)
+    }
+
+    // MARK: - Session (unverified web form flow)
+
+    public func restoredAccount() async -> Account? { allowUnverifiedWrites ? session.account : nil }
+
+    private func requireWrites() throws {
+        guard allowUnverifiedWrites else { throw APIError.notSupported("caps.makalam.unverified") }
+    }
+
+    public func signIn(identifier: String, password: String) async throws -> Account {
+        try requireWrites()
+        http.clearCookies()
+        session = StoredSession()
+        // 1. Obtain Django's csrftoken cookie.
+        _ = try await http.send(.get(Self.base.appendingPathComponent("login/"), accept: "text/html"))
+        guard let csrf = http.cookieValue("csrftoken", for: Self.base) else { throw APIError.decoding("csrftoken") }
+        // 2. Submit the same form the web page posts.
+        var r = URLRequest(url: Self.base.appendingPathComponent("login/"))
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.setValue("text/html", forHTTPHeaderField: "Accept")
+        addCSRF(&r, token: csrf, referer: "/login/")
+        let fields = ["csrfmiddlewaretoken": csrf, "username": identifier, "password": password, "next": "/"]
+        r.httpBody = fields.map { "\($0.key.formEncoded)=\($0.value.formEncoded)" }.joined(separator: "&").data(using: .utf8)
+        _ = try await http.send(r)
+        // 3. The root loader reports the signed-in user.
+        guard let account = try await currentAccount() else {
+            throw APIError.http(status: 401, message: L10n.t("login.failed"))
+        }
+        session.account = account
+        persist()
+        return account
+    }
+
+    private func currentAccount() async throws -> Account? {
+        let root = try await loader("/")
+        guard let user = TurboStream.routeData(root, route: "root")?["user"], user.object != nil,
+              let username = user["username"]?.text else { return nil }
+        return Account(site: .makalam, userID: user["id"]?.text ?? username, username: username,
+                       name: user["name"]?.text ?? "", avatarURL: user["avatar"]?.url)
+    }
+
+    public func signOut() async {
+        if let csrf = http.cookieValue("csrftoken", for: Self.base) {
+            var r = URLRequest(url: Self.base.appendingPathComponent("logout/"))
+            r.httpMethod = "POST"
+            r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            addCSRF(&r, token: csrf, referer: "/")
+            r.httpBody = "csrfmiddlewaretoken=\(csrf.formEncoded)".data(using: .utf8)
+            _ = try? await http.send(r)
+        }
+        http.clearCookies()
+        session = StoredSession()
+        vault.clear()
+    }
+
+    private func persist() {
+        session.cookies = http.exportCookies()
+        vault.save(session)
+    }
+
+    private func addCSRF(_ r: inout URLRequest, token: String?, referer: String) {
+        r.setValue(Self.base.absoluteString, forHTTPHeaderField: "Origin")
+        r.setValue(Self.base.absoluteString + referer, forHTTPHeaderField: "Referer")
+        if let token { r.setValue(token, forHTTPHeaderField: "X-CSRFToken") }
+    }
+
+    // MARK: - Writing (unverified)
+
+    public func publish(_ draft: PikirDraft) async throws -> PublishOutcome {
+        try requireWrites()
+        guard session.account != nil else { throw APIError.signInRequired }
+        var imageIDs: [JSONValue] = []
+        for (index, photo) in draft.photos.enumerated() {
+            imageIDs.append(.object(["image": try await uploadPhoto(photo, name: "photo-\(index + 1).jpg"), "alt": .string("")]))
+        }
+        let body: JSONValue = .object([
+            "intent": .string("create"),
+            // Same key on every retry: the server de-duplicates creation by it (409 while in progress).
+            "key": .string(draft.idempotencyKey.uuidString.lowercased()),
+            "parent": .null,
+            "posts": .array([.object(["content": .string(draft.text), "images": .array(imageIDs), "link_card_off": .bool(false)])]),
+        ])
+        for attempt in 1...3 {
+            var r = URLRequest.json("POST", Self.base.appendingPathComponent("posts/action"), body: body)
+            addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/")
+            let result = try await http.send(r)
+            switch result.status {
+            case 201, 200:
+                let json = (try? JSONValue(data: result.data)) ?? .null
+                if let post = json["posts"]?[0], let item = Self.item(post) { return .published(item) }
+                return .publishedWithoutItem
+            case 409 where attempt < 3:
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            case 401, 403:
+                throw APIError.signInRequired
+            default:
+                throw APIError.http(status: result.status, message: Self.detail(result.data))
+            }
+        }
+        throw APIError.uncertain
+    }
+
+    private func uploadPhoto(_ jpeg: Data, name: String) async throws -> JSONValue {
+        for attempt in 1...5 {
+            var form = MultipartForm()
+            form.file("upload", filename: name, mime: "image/jpeg", data: jpeg)
+            let (type, body) = form.finish()
+            var r = URLRequest(url: Self.base.appendingPathComponent("posts/upload"))
+            r.httpMethod = "POST"
+            r.setValue(type, forHTTPHeaderField: "Content-Type")
+            r.setValue("application/json", forHTTPHeaderField: "Accept")
+            addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/")
+            r.httpBody = body
+            let result = try await http.send(r)
+            if result.status == 201, let id = (try? JSONValue(data: result.data))?["id"] { return id }
+            if result.status != 503 || attempt == 5 {
+                throw APIError.http(status: result.status, message: Self.detail(result.data))
+            }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        throw APIError.uncertain
+    }
+
+    public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
+        try requireWrites()
+        guard let username = session.account?.username else { return nil }
+        let root = try await loader("/@\(username.urlPathEscaped)/")
+        let posts = TurboStream.routeData(root, route: "routes/profile-or-article")?["posts"]?["items"]?.array ?? []
+        let wanted = normalizedPostText(draft.text)
+        return posts.compactMap { $0["post"] }.compactMap(Self.item).first {
+            $0.publishedAt >= since.addingTimeInterval(-120) && normalizedPostText($0.text) == wanted
+        }
+    }
+
+    // MARK: - Chats (unverified)
+
+    private func chatRequest(_ method: String, _ path: String, body: JSONValue? = nil, query: [URLQueryItem] = []) async throws -> JSONValue {
+        try requireWrites()
+        guard let account = session.account else { throw APIError.signInRequired }
+        var components = URLComponents(string: Self.base.absoluteString + "/chat-api" + path)!
+        if !query.isEmpty { components.queryItems = query }
+        var r = URLRequest.json(method, components.url!, body: body)
+        if method != "GET" {
+            r.setValue(account.userID, forHTTPHeaderField: "X-Chat-User") // the web client binds writes to the user
+            addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/chat/")
+        }
+        let result = try await http.send(r)
+        if result.status == 401 || result.status == 403 { throw APIError.signInRequired }
+        return try Self.json(result)
+    }
+
+    public func conversations(cursor: String?) async throws -> ConversationPage {
+        let json = try await chatRequest("GET", "/conversations", query: cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+        let list = json.listItems.compactMap(Self.conversation)
+        return ConversationPage(conversations: list, nextCursor: json["next"]?.text)
+    }
+
+    static func conversation(_ j: JSONValue) -> Conversation? {
+        guard let id = j["id"]?.text else { return nil }
+        let peer = j["peer"].map { author($0) }
+        let last = j["last_message"]
+        let kind = j["kind"]?.text ?? ""
+        return Conversation(
+            key: ConversationKey(site: .makalam, id: id), title: peer?.displayName ?? j["title"]?.text ?? "?", peer: peer,
+            lastMessageText: last?["text"]?.text ?? last?["kind"]?.text.map { "[\($0)]" },
+            lastMessageAt: last?["created"]?.date ?? j["updated"]?.date,
+            lastMessageIsMine: last?["mine"]?.bool,
+            unreadCount: j["unread_count"]?.int, hasUnread: j["has_unread"]?.bool,
+            isRequest: kind == "request" || kind == "pending")
+    }
+
+    public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
+        var query = [URLQueryItem(name: "limit", value: "50")]
+        if let cursor { query.append(.init(name: "before_seq", value: cursor)) }
+        let json = try await chatRequest("GET", "/conversations/\(conversation.id.urlPathEscaped)/messages", query: query)
+        let messages = json.listItems.compactMap { Self.message($0, in: conversation) }
+            .sorted { ($0.seq ?? 0) < ($1.seq ?? 0) }
+        let older = (json["has_more_before"]?.bool == true) ? messages.first?.seq.map(String.init) : nil
+        return MessagePage(messages: messages, olderCursor: older)
+    }
+
+    static func message(_ j: JSONValue, in conversation: ConversationKey) -> ChatMessage? {
+        let seq = j["seq"]?.int
+        guard let id = j["id"]?.text ?? seq.map({ "seq:\($0)" }) else { return nil }
+        let kind = j["kind"]?.text ?? "text"
+        let text = j["text"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? (kind == "text" ? "" : "[\(kind)]")
+        return ChatMessage(id: id, conversation: conversation, text: text, createdAt: j["created"]?.date,
+                           isMine: j["mine"]?.bool ?? false, senderName: j["user"]?["name"]?.text,
+                           seq: seq, clientID: j["client_id"]?.text)
+    }
+
+    /// `client_id` makes the send idempotent on the server, so a retry after an uncertain outcome is safe.
+    public func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        let body: JSONValue = .object([
+            "client_id": .string(clientID), "kind": .string("text"), "text": .string(text),
+            "reply_to_seq": .null, "attachment_ids": .array([]), "post_id": .null,
+        ])
+        let json = try await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/messages", body: body)
+        guard var message = Self.message(json, in: conversation) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.delivery = .sent
+        return message
+    }
+
+    public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
+        guard let seq = message?.seq else { return }
+        _ = try? await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/read", body: .object(["seq": .number(Double(seq))]))
+    }
+
+    // MARK: - Transport
+
+    /// `path` is a canonical site path (`/`, `/@user/post/1`, `/slug-12/`).
+    func loader(_ path: String) async throws -> JSONValue {
+        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path))!
+        let result = try await http.send(.get(url, accept: "text/x-script"))
+        guard (200..<300).contains(result.status) || result.status == 202 else {
+            throw APIError.http(status: result.status, message: nil)
+        }
+        do {
+            return try TurboStream.decode(result.data)
+        } catch TurboStream.DecodeError.redirect(let target) {
+            if target.hasPrefix("/login") { throw APIError.signInRequired }
+            throw APIError.http(status: 404, message: nil)
+        } catch {
+            throw APIError.decoding("turbo-stream")
+        }
+    }
+
+    /// React Router single-fetch URL: `/` → `/_.data`, `/a/` → `/a/_.data`, `/a` → `/a.data`.
+    static func dataPath(for path: String) -> String {
+        let clean = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        if clean.isEmpty || clean == "/" { return "/_.data" }
+        return clean.hasSuffix("/") ? clean + "_.data" : clean + ".data"
+    }
+
+    static func json(_ result: HTTPResult) throws -> JSONValue {
+        guard (200..<300).contains(result.status) else {
+            throw APIError.http(status: result.status, message: detail(result.data))
+        }
+        do { return try JSONValue(data: result.data) } catch { throw APIError.decoding("json") }
+    }
+
+    static func detail(_ data: Data) -> String? {
+        guard let json = try? JSONValue(data: data) else { return nil }
+        return json["detail"]?.text ?? json["message"]?.text ?? json["error"]?.text
+    }
+}

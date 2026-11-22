@@ -1,0 +1,377 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Client for the JSON REST API at api.teswirler.com (NestJS; envelope `{"data": ...}`).
+///
+/// Confirmed operations (see README for evidence):
+///  - public: `GET /pikirler?sort=latest&cursor=`, `GET /blogs?sort=latest&cursor=`, `GET /pikirler/{id}`,
+///    `GET /pikirler/{id}/comments`, `GET /blogs/{slug}`, `GET /blogs/{id}/comments` — live requests;
+///  - auth & chats: `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me`, `GET /conversations`,
+///    `POST /conversations/{id}/messages` — used by the working Teswirler Telegram bot;
+///  - `POST /pikirler`, `POST /uploads?folder=teswirs`, `GET /conversations/{id}/messages` — taken from the
+///    site's own web client.
+public actor TeswirlerClient: SiteClient {
+    public nonisolated let site: Site = .teswirler
+    public nonisolated let capabilities = SiteCapabilities(
+        login: .available,
+        googleLogin: .unavailable("caps.teswirler.google"),
+        publish: .available,
+        photos: .available,
+        chats: .available,
+        textLimit: nil,
+        maxImages: 4,
+        maxImageBytes: 5 * 1024 * 1024,
+        lostResponseCheck: "caps.teswirler.lostcheck"
+    )
+
+    static let api = URL(string: "https://api.teswirler.com")!
+    static let web = URL(string: "https://teswirler.com")!
+    static let pageSize = 20
+
+    private let http = SiteHTTP()
+    private let vault: SessionVault
+    private var session: StoredSession
+
+    public init(vault: SessionVault) {
+        self.vault = vault
+        let stored = vault.load() ?? StoredSession()
+        self.session = stored
+        if let cookies = stored.cookies { http.importCookies(cookies) }
+    }
+
+    // MARK: - Public reading
+
+    public func pikirPage(cursor: String?) async throws -> SourcePage {
+        let data = try await getData(path: "/pikirler", query: Self.feedQuery(cursor), auth: false)
+        let raw = data["items"]?.array ?? []
+        let items = raw.compactMap(Self.pikir)
+        let next = data["nextCursor"]?.text
+        return SourcePage(items: items, nextCursor: next, hasMore: data["hasMore"]?.bool ?? (next != nil),
+                          oldestDate: raw.compactMap { $0["createdAt"]?.date }.min())
+    }
+
+    public func articlePage(cursor: String?) async throws -> SourcePage {
+        let data = try await getData(path: "/blogs", query: Self.feedQuery(cursor), auth: false)
+        let raw = data["items"]?.array ?? []
+        let items = raw.compactMap(Self.blog)
+        let next = data["nextCursor"]?.text
+        return SourcePage(items: items, nextCursor: next, hasMore: data["hasMore"]?.bool ?? (next != nil),
+                          oldestDate: raw.compactMap { $0["publishedAt"]?.date }.min())
+    }
+
+    public func thread(for item: FeedItem) async throws -> PostThread {
+        let detail = try await getData(path: "/pikirler/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
+        let post = Self.pikir(detail) ?? item
+        let replies = try await comments(path: "/pikirler/\(item.detailRef.urlPathEscaped)/comments", cursor: nil)
+        return PostThread(post: post, replies: replies)
+    }
+
+    public func moreReplies(for item: FeedItem, cursor: String) async throws -> CommentPage {
+        try await comments(path: "/pikirler/\(item.detailRef.urlPathEscaped)/comments", cursor: cursor)
+    }
+
+    public func article(for item: FeedItem) async throws -> ArticleDetail {
+        let data = try await getData(path: "/blogs/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
+        let fresh = Self.blog(data) ?? item
+        return ArticleDetail(item: fresh, html: data["body"]?.string ?? "", embeddedComments: nil,
+                             commentsRef: data["id"]?.text ?? item.key.id)
+    }
+
+    public func articleComments(_ detail: ArticleDetail, cursor: String?) async throws -> CommentPage {
+        try await comments(path: "/blogs/\(detail.commentsRef.urlPathEscaped)/comments", cursor: cursor)
+    }
+
+    private func comments(path: String, cursor: String?) async throws -> CommentPage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let take = 20
+        let data = try await getData(path: path, query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(take))], auth: false)
+        let rows = data.listItems
+        let comments = rows.compactMap { Self.comment($0) }
+        let more = data["hasMore"]?.bool ?? (rows.count >= take)
+        return CommentPage(comments: comments, nextCursor: more ? String(skip + rows.count) : nil)
+    }
+
+    static func feedQuery(_ cursor: String?) -> [URLQueryItem] {
+        var q = [URLQueryItem(name: "take", value: String(pageSize)), URLQueryItem(name: "sort", value: "latest")]
+        if let cursor { q.append(URLQueryItem(name: "cursor", value: cursor)) }
+        return q
+    }
+
+    // MARK: - Mapping (internal for tests)
+
+    static func author(_ j: JSONValue?) -> Author {
+        Author(id: j?["id"]?.text, username: j?["username"]?.text ?? "?", name: j?["name"]?.text ?? "",
+               avatarURL: j?["avatar"]?.url)
+    }
+
+    static func images(_ j: JSONValue?) -> [MediaImage] {
+        (j?.array ?? []).compactMap { entry in
+            if let s = entry.url { return MediaImage(url: s) }
+            guard let url = entry["url"]?.url else { return nil }
+            if let type = entry["type"]?.text, type.uppercased() != "IMAGE" { return nil } // videos are not rendered natively
+            return MediaImage(url: url, width: entry["width"]?.int, height: entry["height"]?.int, alt: entry["alt"]?.text)
+        }
+    }
+
+    static func pikir(_ j: JSONValue) -> FeedItem? {
+        guard let id = j["id"]?.text, let date = j["createdAt"]?.date else { return nil }
+        return FeedItem(
+            key: ItemKey(site: .teswirler, id: id), kind: .pikir, author: author(j["author"]), publishedAt: date,
+            text: j["content"]?.string ?? "", images: images(j["images"]),
+            likeCount: j["likesCount"]?.int, replyCount: j["commentsCount"]?.int,
+            webURL: web.appendingPathComponent("pikirler").appendingPathComponent(id), detailRef: id)
+    }
+
+    static func blog(_ j: JSONValue) -> FeedItem? {
+        guard let id = j["id"]?.text, let slug = j["slug"]?.text,
+              let date = j.first("publishedAt", "createdAt")?.date else { return nil }
+        return FeedItem(
+            key: ItemKey(site: .teswirler, id: id), kind: .article, author: author(j["author"]), publishedAt: date,
+            text: j["excerpt"]?.string ?? "", title: j["title"]?.text, coverURL: j["coverImage"]?.url,
+            likeCount: j["likesCount"]?.int, replyCount: j["commentsCount"]?.int, readMinutes: j["readingTimeMinutes"]?.int,
+            webURL: web.appendingPathComponent(slug), detailRef: slug)
+    }
+
+    static func comment(_ j: JSONValue) -> Comment? {
+        guard let id = j["id"]?.text else { return nil }
+        var images: [MediaImage] = []
+        if let url = j["image"]?.url ?? j["image"]?["url"]?.url { images.append(MediaImage(url: url)) }
+        return Comment(key: ItemKey(site: .teswirler, id: id), author: author(j["author"]), text: j["content"]?.string ?? "",
+                       createdAt: j["createdAt"]?.date, likeCount: j["likesCount"]?.int, replyCount: j["repliesCount"]?.int,
+                       images: images)
+    }
+
+    // MARK: - Session
+
+    public func restoredAccount() async -> Account? { session.account }
+
+    public func signIn(identifier: String, password: String) async throws -> Account {
+        http.clearCookies()
+        session = StoredSession()
+        try await authenticate("/auth/login", body: .object(["identifier": .string(identifier), "password": .string(password)]))
+        let me = try await getData(path: "/auth/me", query: [], auth: true)
+        guard let id = me["id"]?.text else { throw APIError.decoding("auth/me") }
+        let account = Account(site: .teswirler, userID: id, username: me["username"]?.text ?? identifier,
+                              name: me["name"]?.text ?? "", avatarURL: me["avatar"]?.url)
+        session.account = account
+        persist()
+        return account
+    }
+
+    public func signOut() async {
+        if session.accessToken != nil {
+            var r = URLRequest.json("POST", Self.api.appendingPathComponent("auth/logout"), body: .object([:]))
+            r.setValue("cookie", forHTTPHeaderField: "X-Auth-Transport")
+            r.setValue(Self.web.absoluteString, forHTTPHeaderField: "Origin")
+            _ = try? await http.send(r)
+        }
+        http.clearCookies()
+        session = StoredSession()
+        vault.clear()
+    }
+
+    private func authenticate(_ path: String, body: JSONValue) async throws {
+        var r = URLRequest.json("POST", Self.api.appendingPathComponent(String(path.dropFirst())), body: body)
+        // Same transport as the site and the bot: refresh token in an httpOnly cookie, access token in JSON.
+        r.setValue("cookie", forHTTPHeaderField: "X-Auth-Transport")
+        r.setValue(Self.web.absoluteString, forHTTPHeaderField: "Origin")
+        let result = try await http.send(r)
+        guard (200..<300).contains(result.status) else {
+            if path == "/auth/refresh" && (result.status == 401 || result.status == 403) {
+                session = StoredSession(); vault.clear(); throw APIError.signInRequired
+            }
+            throw APIError.http(status: result.status, message: Self.serverMessage(result.data))
+        }
+        let json = try JSONValue(data: result.data)
+        guard let token = json["data"]?["token"]?["accessToken"]?.text else { throw APIError.decoding("token") }
+        session.accessToken = token
+        if let refresh = json["data"]?["token"]?["refreshToken"]?.text { session.refreshToken = refresh }
+        persist()
+    }
+
+    private func refresh() async throws {
+        let body: JSONValue = session.refreshToken.map { .object(["refreshToken": .string($0)]) } ?? .object([:])
+        try await authenticate("/auth/refresh", body: body)
+    }
+
+    private func persist() {
+        session.cookies = http.exportCookies()
+        vault.save(session)
+    }
+
+    // MARK: - Writing
+
+    public func publish(_ draft: PikirDraft) async throws -> PublishOutcome {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var urls: [JSONValue] = []
+        for (index, photo) in draft.photos.enumerated() {
+            urls.append(.string(try await upload(photo, name: "photo-\(index + 1).jpg")))
+        }
+        let body: JSONValue = .object([
+            "content": .string(draft.text),
+            "images": .array(urls),
+            "poll": .null,
+            "mentionedUserIds": .array([]),
+        ])
+        let data = try await sendAuthorized(.json("POST", Self.api.appendingPathComponent("pikirler"), body: body))
+        if let item = Self.pikir(data) { return .published(item) }
+        return .publishedWithoutItem
+    }
+
+    private func upload(_ jpeg: Data, name: String) async throws -> String {
+        var form = MultipartForm()
+        form.file("file", filename: name, mime: "image/jpeg", data: jpeg)
+        let (type, body) = form.finish()
+        var components = URLComponents(url: Self.api.appendingPathComponent("uploads"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "folder", value: "teswirs")]
+        var r = URLRequest(url: components.url!)
+        r.httpMethod = "POST"
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.httpBody = body
+        let data = try await sendAuthorized(r)
+        guard let url = data["url"]?.text ?? data.text else { throw APIError.decoding("upload") }
+        return url
+    }
+
+    public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
+        guard let username = session.account?.username else { return nil }
+        let data = try await getData(path: "/pikirler/user/\(username.urlPathEscaped)",
+                                     query: [.init(name: "take", value: "10")], auth: true)
+        let wanted = normalizedPostText(draft.text)
+        return data.listItems.compactMap(Self.pikir).first {
+            $0.publishedAt >= since.addingTimeInterval(-120) && normalizedPostText($0.text) == wanted
+        }
+    }
+
+    // MARK: - Chats
+
+    public func conversations(cursor: String?) async throws -> ConversationPage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let take = 30
+        let data = try await getData(path: "/conversations",
+                                     query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(take))], auth: true)
+        let rows = data.listItems
+        let me = session.account?.userID
+        let list = rows.compactMap { Self.conversation($0, me: me) }
+        let more = data["hasMore"]?.bool ?? (rows.count >= take)
+        return ConversationPage(conversations: list, nextCursor: more ? String(skip + rows.count) : nil)
+    }
+
+    static func conversation(_ j: JSONValue, me: String?) -> Conversation? {
+        guard let id = j["id"]?.text else { return nil }
+        let people = (j["participants"]?.array ?? []).map { p -> JSONValue in p["user"] ?? p }
+            .filter { $0["id"]?.text != me }
+        let peer = people.first.map { author($0) }
+        let isGroup = j["isGroup"]?.bool ?? (people.count > 1)
+        let title = isGroup ? (j["name"]?.text ?? people.map { author($0).displayName }.joined(separator: ", "))
+                            : (peer?.displayName ?? j["name"]?.text ?? "?")
+        let last = j["lastMessage"]
+        let lastText: String? = (last?["isDeleted"]?.bool == true) ? nil : (last?["content"]?.text ?? last?["attachmentType"]?.text.map { "[\($0.lowercased())]" })
+        return Conversation(
+            key: ConversationKey(site: .teswirler, id: id), title: title, peer: isGroup ? nil : peer,
+            lastMessageText: lastText,
+            lastMessageAt: j.first("lastMessageAt", "updatedAt")?.date ?? last?["createdAt"]?.date,
+            lastMessageIsMine: last?["senderId"]?.text.map { $0 == me },
+            unreadCount: j["unreadCount"]?.int,
+            hasUnread: j["isUnread"]?.bool ?? j["unreadCount"]?.int.map { $0 > 0 })
+    }
+
+    public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
+        let take = 30
+        var query = [URLQueryItem(name: "take", value: String(take))]
+        var skip = 0
+        if let cursor {
+            if cursor.hasPrefix("skip:") { skip = Int(cursor.dropFirst(5)) ?? 0 } else { query.append(.init(name: "cursor", value: cursor)) }
+        }
+        query.append(.init(name: "skip", value: String(skip)))
+        let data = try await getData(path: "/conversations/\(conversation.id.urlPathEscaped)/messages", query: query, auth: true)
+        let rows = data.listItems
+        let me = session.account?.userID
+        let messages = rows.compactMap { Self.message($0, in: conversation, me: me) }
+            .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        let older: String?
+        if let next = data["nextCursor"]?.text { older = next }
+        else if data["hasMore"]?.bool ?? (rows.count >= take) { older = "skip:\(skip + rows.count)" }
+        else { older = nil }
+        return MessagePage(messages: messages, olderCursor: older)
+    }
+
+    static func message(_ j: JSONValue, in conversation: ConversationKey, me: String?) -> ChatMessage? {
+        guard let id = j["id"]?.text else { return nil }
+        let sender = j["senderId"]?.text ?? j["sender"]?["id"]?.text
+        let deleted = j["isDeleted"]?.bool == true
+        let text = deleted ? L10n.t("chat.deleted") : (j["content"]?.string ?? j["attachmentType"]?.text.map { "[\($0.lowercased())]" } ?? "")
+        return ChatMessage(id: id, conversation: conversation, text: text, createdAt: j["createdAt"]?.date,
+                           isMine: sender != nil && sender == me, senderName: j["sender"].map { author($0).displayName })
+    }
+
+    /// Not idempotent on the server: never retried automatically after an uncertain outcome.
+    public func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id).appendingPathComponent("messages")
+        let data = try await sendAuthorized(.json("POST", url, body: .object(["content": .string(text)])))
+        guard var message = Self.message(data, in: conversation, me: session.account?.userID) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.clientID = clientID
+        message.delivery = .sent
+        return message
+    }
+
+    public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id).appendingPathComponent("read")
+        _ = try? await sendAuthorized(.json("POST", url, body: .object([:])))
+    }
+
+    // MARK: - Transport
+
+    private func getData(path: String, query: [URLQueryItem], auth: Bool) async throws -> JSONValue {
+        guard var components = URLComponents(string: Self.api.absoluteString + path) else { throw APIError.decoding("url") }
+        if !query.isEmpty { components.queryItems = query }
+        let request = URLRequest.get(components.url!)
+        return auth ? try await sendAuthorized(request) : try unwrap(await http.send(request))
+    }
+
+    /// Adds the bearer token; on an explicit 401 refreshes once and retries. A 401 means the server
+    /// rejected the request without acting on it, so the retry cannot duplicate a write.
+    private func sendAuthorized(_ request: URLRequest) async throws -> JSONValue {
+        guard session.accessToken != nil || session.refreshToken != nil || session.account != nil else { throw APIError.signInRequired }
+        for attempt in 0..<2 {
+            var r = request
+            if let token = session.accessToken { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let result = try await http.send(r)
+            if result.status == 401 && attempt == 0 {
+                try await refresh()
+                continue
+            }
+            if result.status == 401 { session = StoredSession(); vault.clear(); throw APIError.signInRequired }
+            return try unwrap(result)
+        }
+        throw APIError.signInRequired
+    }
+
+    private func unwrap(_ result: HTTPResult) throws -> JSONValue {
+        guard (200..<300).contains(result.status) else {
+            throw APIError.http(status: result.status, message: Self.serverMessage(result.data))
+        }
+        if result.data.isEmpty { return .null }
+        let json: JSONValue
+        do { json = try JSONValue(data: result.data) } catch { throw APIError.decoding("json") }
+        return json["data"] ?? json
+    }
+
+    static func serverMessage(_ data: Data) -> String? {
+        guard let json = try? JSONValue(data: data) else { return nil }
+        if let list = json["message"]?.array { return list.compactMap(\.text).joined(separator: "\n") }
+        return json["message"]?.text
+    }
+}
+
+extension String {
+    var urlPathEscaped: String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return addingPercentEncoding(withAllowedCharacters: allowed) ?? self
+    }
+}

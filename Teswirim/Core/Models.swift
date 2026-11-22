@@ -1,0 +1,282 @@
+import Foundation
+
+/// The two independent sources. Every identifier in the app is scoped by `Site`.
+public enum Site: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case makalam
+    case teswirler
+
+    public var id: String { rawValue }
+    public var displayName: String { self == .makalam ? "Makalam" : "Teswirler" }
+    public var webBase: URL { URL(string: self == .makalam ? "https://makalam.com" : "https://teswirler.com")! }
+}
+
+/// Composite identity: the same numeric/UUID id on two sites never collides.
+public struct ItemKey: Hashable, Codable, Sendable, CustomStringConvertible {
+    public let site: Site
+    public let id: String
+    public init(site: Site, id: String) { self.site = site; self.id = id }
+    public var description: String { "\(site.rawValue):\(id)" }
+}
+
+public enum SiteFilter: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case all, makalam, teswirler
+    public var id: String { rawValue }
+    public func includes(_ site: Site) -> Bool {
+        switch self {
+        case .all: return true
+        case .makalam: return site == .makalam
+        case .teswirler: return site == .teswirler
+        }
+    }
+    public var sites: [Site] { Site.allCases.filter(includes) }
+}
+
+public struct Author: Hashable, Codable, Sendable {
+    public var id: String?
+    public var username: String
+    public var name: String
+    public var avatarURL: URL?
+
+    public init(id: String? = nil, username: String, name: String, avatarURL: URL? = nil) {
+        self.id = id; self.username = username; self.name = name; self.avatarURL = avatarURL
+    }
+
+    public var displayName: String { name.isEmpty ? username : name }
+}
+
+public struct MediaImage: Hashable, Codable, Sendable {
+    public var url: URL
+    public var width: Int?
+    public var height: Int?
+    public var alt: String?
+    public init(url: URL, width: Int? = nil, height: Int? = nil, alt: String? = nil) {
+        self.url = url; self.width = width; self.height = height; self.alt = alt
+    }
+}
+
+/// Decided from each site's own API data (Teswirler: endpoint `/pikirler` vs `/blogs`;
+/// Makalam: `post.article == null` vs an attached article object).
+public enum ContentKind: String, Codable, Hashable, Sendable {
+    case pikir
+    case article
+}
+
+public struct FeedItem: Identifiable, Hashable, Codable, Sendable {
+    public let key: ItemKey
+    public var id: ItemKey { key }
+    public var kind: ContentKind
+    public var author: Author
+    public var publishedAt: Date
+    /// Post text for a pikir; excerpt for an article.
+    public var text: String
+    public var title: String?
+    public var coverURL: URL?
+    public var images: [MediaImage]
+    public var likeCount: Int?
+    public var replyCount: Int?
+    public var readMinutes: Int?
+    /// Canonical public web link used for sharing.
+    public var webURL: URL
+    /// Site-specific reference to load the detail (Teswirler pikir id / blog slug, Makalam path).
+    public var detailRef: String
+    public var isReply: Bool
+
+    public init(key: ItemKey, kind: ContentKind, author: Author, publishedAt: Date, text: String,
+                title: String? = nil, coverURL: URL? = nil, images: [MediaImage] = [],
+                likeCount: Int? = nil, replyCount: Int? = nil, readMinutes: Int? = nil,
+                webURL: URL, detailRef: String, isReply: Bool = false) {
+        self.key = key; self.kind = kind; self.author = author; self.publishedAt = publishedAt
+        self.text = text; self.title = title; self.coverURL = coverURL; self.images = images
+        self.likeCount = likeCount; self.replyCount = replyCount; self.readMinutes = readMinutes
+        self.webURL = webURL; self.detailRef = detailRef; self.isReply = isReply
+    }
+}
+
+/// One page from one source. `oldestDate` covers *all* raw items on the page, including
+/// ones filtered out (e.g. Makalam article posts in the pikir feed), so the merge horizon still advances.
+public struct SourcePage: Sendable {
+    public var items: [FeedItem]
+    public var nextCursor: String?
+    public var hasMore: Bool
+    public var oldestDate: Date?
+    public init(items: [FeedItem], nextCursor: String?, hasMore: Bool, oldestDate: Date? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+        self.hasMore = hasMore && nextCursor != nil
+        self.oldestDate = oldestDate ?? items.map(\.publishedAt).min()
+    }
+}
+
+public struct Comment: Identifiable, Hashable, Sendable {
+    public let key: ItemKey
+    public var id: ItemKey { key }
+    public var author: Author
+    public var text: String
+    public var createdAt: Date?
+    public var likeCount: Int?
+    public var replyCount: Int?
+    public var images: [MediaImage]
+    public var replyToUsername: String?
+    public init(key: ItemKey, author: Author, text: String, createdAt: Date?, likeCount: Int? = nil,
+                replyCount: Int? = nil, images: [MediaImage] = [], replyToUsername: String? = nil) {
+        self.key = key; self.author = author; self.text = text; self.createdAt = createdAt
+        self.likeCount = likeCount; self.replyCount = replyCount; self.images = images
+        self.replyToUsername = replyToUsername
+    }
+}
+
+public struct CommentPage: Sendable {
+    public var comments: [Comment]
+    public var nextCursor: String?
+    public init(comments: [Comment], nextCursor: String?) { self.comments = comments; self.nextCursor = nextCursor }
+}
+
+public struct PostThread: Sendable {
+    public var post: FeedItem
+    public var replies: CommentPage
+    public init(post: FeedItem, replies: CommentPage) { self.post = post; self.replies = replies }
+}
+
+public struct ArticleDetail: Sendable {
+    public var item: FeedItem
+    public var html: String
+    /// Ready when the article response already embeds its discussion (Makalam).
+    public var embeddedComments: CommentPage?
+    /// Id used for the comments endpoint (Teswirler blog UUID).
+    public var commentsRef: String
+    public init(item: FeedItem, html: String, embeddedComments: CommentPage?, commentsRef: String) {
+        self.item = item; self.html = html; self.embeddedComments = embeddedComments; self.commentsRef = commentsRef
+    }
+}
+
+// MARK: - Accounts, composing, chats
+
+public struct Account: Codable, Hashable, Sendable {
+    public var site: Site
+    public var userID: String
+    public var username: String
+    public var name: String
+    public var avatarURL: URL?
+    public init(site: Site, userID: String, username: String, name: String, avatarURL: URL? = nil) {
+        self.site = site; self.userID = userID; self.username = username; self.name = name; self.avatarURL = avatarURL
+    }
+}
+
+public enum CapabilityStatus: Hashable, Sendable {
+    /// Works through an API that was observed in use (site client or the working Teswirler bot).
+    case available
+    /// Request format found in the site's web client but not yet exercised with a test account.
+    /// Disabled by default; can be enabled for verification in DEBUG builds.
+    case unverified(String)
+    /// No server interface exists for a native client.
+    case unavailable(String)
+
+    public var isAvailable: Bool { if case .available = self { return true }; return false }
+}
+
+public struct SiteCapabilities: Sendable {
+    public var login: CapabilityStatus
+    public var googleLogin: CapabilityStatus
+    public var publish: CapabilityStatus
+    public var photos: CapabilityStatus
+    public var chats: CapabilityStatus
+    /// `nil` when the site does not publish a client-side limit.
+    public var textLimit: Int?
+    public var maxImages: Int
+    public var maxImageBytes: Int?
+    public var lostResponseCheck: String
+    public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
+                photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
+                maxImageBytes: Int?, lostResponseCheck: String) {
+        self.login = login; self.googleLogin = googleLogin; self.publish = publish; self.photos = photos
+        self.chats = chats; self.textLimit = textLimit; self.maxImages = maxImages
+        self.maxImageBytes = maxImageBytes; self.lostResponseCheck = lostResponseCheck
+    }
+}
+
+public struct PikirDraft: Codable, Hashable, Sendable {
+    public var site: Site
+    public var text: String
+    /// JPEG data of attached photos (kept with the draft so a failure never loses them).
+    public var photos: [Data]
+    /// Stable per draft: reused on every retry so the server can de-duplicate (Makalam `key`).
+    public var idempotencyKey: UUID
+    public var updatedAt: Date
+    public init(site: Site, text: String = "", photos: [Data] = [], idempotencyKey: UUID = UUID(), updatedAt: Date = Date()) {
+        self.site = site; self.text = text; self.photos = photos; self.idempotencyKey = idempotencyKey; self.updatedAt = updatedAt
+    }
+    public var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty }
+}
+
+public enum PublishOutcome: Sendable, Equatable {
+    case published(FeedItem)
+    /// The server confirmed creation but returned no usable post object.
+    case publishedWithoutItem
+}
+
+public struct ConversationKey: Hashable, Codable, Sendable, Identifiable {
+    public let site: Site
+    public let id: String
+    public init(site: Site, id: String) { self.site = site; self.id = id }
+    public var description: String { "\(site.rawValue):\(id)" }
+}
+
+public struct Conversation: Identifiable, Hashable, Sendable {
+    public let key: ConversationKey
+    public var id: ConversationKey { key }
+    public var title: String
+    public var peer: Author?
+    public var lastMessageText: String?
+    public var lastMessageAt: Date?
+    public var lastMessageIsMine: Bool?
+    /// `nil` when the site doesn't expose unread state.
+    public var unreadCount: Int?
+    public var hasUnread: Bool?
+    public var isRequest: Bool
+    public init(key: ConversationKey, title: String, peer: Author?, lastMessageText: String?, lastMessageAt: Date?,
+                lastMessageIsMine: Bool? = nil, unreadCount: Int? = nil, hasUnread: Bool? = nil, isRequest: Bool = false) {
+        self.key = key; self.title = title; self.peer = peer; self.lastMessageText = lastMessageText
+        self.lastMessageAt = lastMessageAt; self.lastMessageIsMine = lastMessageIsMine
+        self.unreadCount = unreadCount; self.hasUnread = hasUnread; self.isRequest = isRequest
+    }
+}
+
+public struct ConversationPage: Sendable {
+    public var conversations: [Conversation]
+    public var nextCursor: String?
+    public init(conversations: [Conversation], nextCursor: String?) { self.conversations = conversations; self.nextCursor = nextCursor }
+}
+
+public struct ChatMessage: Identifiable, Hashable, Sendable {
+    public enum Delivery: Hashable, Sendable {
+        case sending
+        /// Server answered with the stored message.
+        case sent
+        case failed(String)
+        /// Request was sent but no answer arrived; status unknown until history is reloaded.
+        case unknown
+    }
+
+    public var id: String
+    public var conversation: ConversationKey
+    public var text: String
+    public var createdAt: Date?
+    public var isMine: Bool
+    public var senderName: String?
+    /// Makalam message sequence number, used for paging older history.
+    public var seq: Int?
+    public var clientID: String?
+    public var delivery: Delivery
+    public init(id: String, conversation: ConversationKey, text: String, createdAt: Date?, isMine: Bool,
+                senderName: String? = nil, seq: Int? = nil, clientID: String? = nil, delivery: Delivery = .sent) {
+        self.id = id; self.conversation = conversation; self.text = text; self.createdAt = createdAt
+        self.isMine = isMine; self.senderName = senderName; self.seq = seq; self.clientID = clientID; self.delivery = delivery
+    }
+}
+
+public struct MessagePage: Sendable {
+    /// Oldest first.
+    public var messages: [ChatMessage]
+    public var olderCursor: String?
+    public init(messages: [ChatMessage], olderCursor: String?) { self.messages = messages; self.olderCursor = olderCursor }
+}

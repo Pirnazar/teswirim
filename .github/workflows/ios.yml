@@ -1,0 +1,201 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: Sign and upload a build to TestFlight
+        type: boolean
+        default: false
+      app_version:
+        description: App Store Connect version override (defaults to MARKETING_VERSION)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  queue: max
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+  IOS_PROJECT: Teswirim.xcodeproj
+  IOS_SCHEME: Teswirim
+  IOS_BUNDLE_ID: com.teswirim.app
+
+jobs:
+  test:
+    name: Test on iPhone Simulator and build Release
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Select an iPhone 17 simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+          python3 - "$RUNNER_TEMP/simulators.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1]) as file:
+              runtimes = json.load(file)["devices"]
+
+          for runtime, devices in sorted(runtimes.items(), reverse=True):
+              if ".iOS-26-" not in runtime:
+                  continue
+              for device in devices:
+                  if device["name"] == "iPhone 17" and device["isAvailable"]:
+                      print(f'udid={device["udid"]}')
+                      sys.exit(0)
+          sys.exit("No available iPhone 17 running iOS 26")
+          PY
+
+      - name: Run XCTest
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/Teswirim.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Release for iPhone
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/release" \
+            CODE_SIGNING_ALLOWED=NO
+          plist="$RUNNER_TEMP/release/Build/Products/Release-iphoneos/$IOS_SCHEME.app/PrivacyInfo.xcprivacy"
+          plutil -lint "$plist"
+
+      - name: Save test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/Teswirim.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  upload:
+    name: Sign and upload to TestFlight
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && vars.TESTFLIGHT_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight))
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Archive, verify and upload
+        shell: bash
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_TEAM_ID:?Set repository variable APPLE_TEAM_ID}"
+          : "${ASC_KEY_ID:?Set repository secret ASC_KEY_ID}"
+          : "${ASC_ISSUER_ID:?Set repository secret ASC_ISSUER_ID}"
+          : "${ASC_PRIVATE_KEY:?Set repository secret ASC_PRIVATE_KEY}"
+
+          if [[ -z "$APP_VERSION" ]]; then
+            APP_VERSION=$(xcodebuild -showBuildSettings -project "$IOS_PROJECT" \
+              -target "$IOS_SCHEME" -configuration Release -sdk iphoneos |
+              awk '$1 == "MARKETING_VERSION" && $2 == "=" { print $3 }')
+          fi
+          if ! [[ "$APP_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo '::error::Use a numeric App Store version such as 1.0.0.'
+            exit 1
+          fi
+          export APP_VERSION
+          export BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/asc-signing.XXXXXX")
+          key="$signing_dir/AuthKey.p8"
+          trap 'rm -f -- "$key"; rmdir -- "$signing_dir"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+          unset ASC_PRIVATE_KEY
+          archive="$RUNNER_TEMP/Teswirim.xcarchive"
+          export_options="$RUNNER_TEMP/ExportOptions.plist"
+          auth=(
+            -allowProvisioningUpdates
+            -authenticationKeyPath "$key"
+            -authenticationKeyID "$ASC_KEY_ID"
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          )
+
+          xcodebuild archive \
+            -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" \
+            CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            "${auth[@]}"
+
+          python3 - "$archive/Products/Applications/$IOS_SCHEME.app" "$export_options" <<'PY'
+          import os
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          app = Path(sys.argv[1])
+          with (app / "Info.plist").open("rb") as file:
+              info = plistlib.load(file)
+          for field, variable in (
+              ("CFBundleIdentifier", "IOS_BUNDLE_ID"),
+              ("CFBundleShortVersionString", "APP_VERSION"),
+              ("CFBundleVersion", "BUILD_NUMBER"),
+          ):
+              if info.get(field) != os.environ[variable]:
+                  sys.exit(f"Archive contains an unexpected {field}")
+
+          with (app / "PrivacyInfo.xcprivacy").open("rb") as file:
+              privacy = plistlib.load(file)
+          if not any(
+              item.get("NSPrivacyAccessedAPIType") == "NSPrivacyAccessedAPICategoryUserDefaults"
+              and "CA92.1" in item.get("NSPrivacyAccessedAPITypeReasons", [])
+              for item in privacy.get("NSPrivacyAccessedAPITypes", [])
+          ):
+              sys.exit("Archive is missing the UserDefaults privacy declaration")
+
+          with open(sys.argv[2], "wb") as file:
+              plistlib.dump({
+                  "method": "app-store-connect",
+                  "destination": "upload",
+                  "signingStyle": "automatic",
+                  "teamID": os.environ["APPLE_TEAM_ID"],
+                  "manageAppVersionAndBuildNumber": False,
+              }, file)
+          PY
+
+          xcodebuild -exportArchive -archivePath "$archive" \
+            -exportPath "$RUNNER_TEMP/distribution" \
+            -exportOptionsPlist "$export_options" "${auth[@]}"

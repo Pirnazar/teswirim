@@ -1,0 +1,217 @@
+# Teswirim — iOS-клиент для makalam.com и teswirler.com
+
+Нативное приложение на SwiftUI (iOS 17+). Основной язык интерфейса — туркменский, дополнительный — русский
+(`Teswirim/Resources/Localizable.xcstrings`, 97 строк, `developmentRegion = tk`).
+Внешний вид повторяет makalam.com: палитра `--mk-*` из CSS сайта (светлая и тёмная тема), плоские строки
+с тонкими разделителями, аватары 36 pt, серые метаданные, синий акцент, «таблетки» фильтров, ридер
+с обложкой на всю ширину и крупным заголовком. Логотипы сайтов не копировались, иконка приложения своя.
+
+Четыре вкладки: **Pikirler**, **Makalalar**, **Ýaz**, **Hatlar**. У каждой вкладки свой `NavigationStack`.
+Путь навигации и позиция прокрутки (`scrollPosition(id:)`) хранятся в `TabRouter` внутри `AppModel`,
+поэтому переключение вкладок их не сбрасывает.
+
+## Сборка
+
+### macOS (Xcode 16+)
+
+```bash
+open Teswirim.xcodeproj           # схема "Teswirim" общая (xcshareddata)
+xcodebuild -project Teswirim.xcodeproj -scheme Teswirim \
+  -destination 'platform=iOS Simulator,name=iPhone 16' build test
+```
+
+Проект использует синхронизируемые папки Xcode 16 (`objectVersion 77`): новые файлы в `Teswirim/` и
+`TeswirimTests/` подключаются автоматически. Для локальной подписи скопируйте `Config/Local.xcconfig.example`
+в `Config/Local.xcconfig` и задайте `DEVELOPMENT_TEAM`.
+
+### GitHub Actions и TestFlight
+
+Workflow **iOS** запускается на PR, при push в `main` и вручную. Он использует `macos-26` и Xcode 26.5,
+запускает XCTest на iPhone 17, отдельно собирает Release для iPhone без подписи и сохраняет `ios-test-results`
+с `.xcresult` на семь дней. Версия и bundle ID приложения заданы в `Config/App.xcconfig`.
+
+Для TestFlight нужна отдельная карточка **Teswirim** в App Store Connect с bundle ID `com.teswirim.app`.
+В **Settings → Secrets and variables → Actions** задайте переменную `APPLE_TEAM_ID` и секреты `ASC_KEY_ID`,
+`ASC_ISSUER_ID` и `ASC_PRIVATE_KEY`. Последний содержит полный текст `.p8` командного ключа App Store Connect
+с правами на подпись и загрузку сборки. Подробности в [документации Apple](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/).
+
+Первую загрузку запустите через **Actions → iOS → Run workflow** из `main` с `upload_to_testflight`.
+Поле `app_version` можно оставить пустым, чтобы использовать `MARKETING_VERSION`. После прохождения проверок
+workflow создаёт подписанный архив, сверяет bundle ID, версию и манифест конфиденциальности, затем загружает
+сборку в App Store Connect. Номер сборки состоит из номера запуска и номера попытки. Чтобы загружать каждую
+успешную сборку из `main` автоматически, установите переменную `TESTFLIGHT_ENABLED` в `true`.
+
+### Windows / Linux: ядро без UI
+
+Модели, оба API-клиента, слияние лент, декодер turbo-stream, разбор HTML и логика публикации и чатов
+не зависят от UIKit. `Package.swift` собирает их отдельно:
+
+```powershell
+Tools\swift-win.cmd test --build-system native          # 25 unit-тестов
+Tools\swift-win.cmd run --build-system native LiveCheck  # живые анонимные запросы к обоим сайтам
+```
+
+`swift-win.cmd` поднимает окружение Visual Studio (vcvars64): без него Swift 6.4 на Windows не находит
+`stdlib.h`. Флаг `--build-system native` нужен потому, что новый бэкенд Swift Build на этой машине падает
+на модуле `_Builtin_intrinsics`. На macOS и Linux достаточно `swift test` / `swift run LiveCheck`.
+
+## Структура
+
+| Папка | Что внутри |
+| --- | --- |
+| `Teswirim/Core` | `Models` (всё адресуется парой «сайт + ID»), `FeedMerger` и `FeedController` (слияние лент), `TurboStream`, `HTMLBlocks`, `HTTP` (отдельный `URLSession` и cookie-jar на каждый сайт), `SecretStore`, `Coordinators` (черновики, публикация, отправка в чат) |
+| `Teswirim/API` | `TeswirlerClient`, `MakalamClient`: два независимых клиента и две независимые сессии |
+| `Teswirim/Platform` | `KeychainStore`: токены и cookie, по одному элементу Keychain на сайт |
+| `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны, тема, `AppModel` |
+| `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM); фикстуры — реальные анонимные ответы сайтов от 22.11.2026 |
+| `Tools` | `LiveCheck` (живая проверка чтения), `probe_auth.py` (проверка API с входом, запускаете вы сами), `swift-win.cmd` |
+
+## Как устроены сайты (исследовано 22.11.2026)
+
+**Teswirler**: REST API на NestJS (`https://api.teswirler.com`, ответы в обёртке `{"data": …}`).
+- `GET /pikirler?sort=latest&take≤50&cursor=…` и `GET /blogs?sort=latest&cursor=…` дают хронологические
+  ленты с курсором `(createdAt|publishedAt, id)`. Без `sort=latest` лента сортируется по лайкам.
+- Тип материала определяется эндпоинтом: `/pikirler` — короткие посты, `/blogs` — статьи (HTML в `body`).
+- Авторизация: `POST /auth/login {identifier, password}` с `X-Auth-Transport: cookie` → `accessToken`
+  плюс refresh в httpOnly-cookie, `POST /auth/refresh`. Так же работает Telegram-бот
+  (`D:\Projects\Teswirler\bot\bot.py`).
+- Google-вход — серверный redirect-flow сайта (`/auth/google` → Google → `api…/auth/google/callback` →
+  `teswirler.com/auth/callback`, см. `bot/docs/google-login.md`). Сессия остаётся в cookie браузера,
+  и передать её нативному приложению нечем.
+
+**Makalam**: публичного REST API нет. Сайт — React Router (SSR) поверх Django. Данные страниц отдают
+route-loaders по адресам `*.data` в формате turbo-stream; для него в приложении написан свой декодер.
+- Анонимно доступна только лента `for_you` (`GET /_.data`, затем `GET /feed/page/?source=for_you&cursor=…`,
+  20 постов на страницу). Она **ранжирована по популярности, а не хронологическая**, курсор подписан сервером.
+  Хронологических лент (`following`, профиль) без входа нет.
+- Статья — это пост с вложенным объектом `article`. Тип материала определяется по `post.article != null`.
+  Отдельного публичного списка статей нет (поиск требует запроса), поэтому статьи Makalam берутся из той же
+  ленты `for_you`, и их там немного.
+- Пост и ответы: `GET {path}.data`. Статья (HTML `content`) вместе с обсуждением: `GET {article.path}_.data`.
+- Вход (`POST /login/`, Django-форма с CSRF), публикация (`POST /posts/action {intent:"create", key, posts:[…]}`,
+  `key` служит ключом идемпотентности), фото (`POST /posts/upload`) и чаты (`/chat-api/conversations…`,
+  `client_id` идемпотентен, заголовок `X-Chat-User`) восстановлены по JS веб-клиента. Это внутренние
+  cookie+CSRF-маршруты сайта, а не API, и с тестовым аккаунтом они не проверялись.
+
+## Возможности по сайтам
+
+Обозначения: ✅ проверено живым запросом · ☑️ подтверждено работающим кодом (бот Teswirler) ·
+🔎 найдено в коде веб-клиента сайта, живьём не проверялось · ⛔ интерфейса нет.
+
+| Функция | Teswirler | Makalam | В приложении |
+| --- | --- | --- | --- |
+| Лента коротких постов без входа | ✅ `GET /pikirler?sort=latest` (хронология, курсор) | ✅ `/_.data` + `/feed/page/` (только ранжированная `for_you`) | Включено для обоих |
+| Лента статей без входа | ✅ `GET /blogs?sort=latest` | ✅ статьи внутри `for_you` (мало, не по времени) | Включено для обоих |
+| Пост и ответы | ✅ `GET /pikirler/{id}`, `/comments` (skip/take) | ✅ `{path}.data`, догрузка `/posts/list?source=replies` 🔎 | Включено |
+| Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер |
+| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | 🔎 Django-форма `/login/` | Teswirler: включено. Makalam: выключено |
+| Вход через Google | ⛔ нет обмена кода для приложений | ⛔ то же | Показано понятное состояние |
+| Публикация pikir | 🔎 `POST /pikirler {content, images, poll, mentionedUserIds}` | 🔎 `POST /posts/action intent=create` | Teswirler: включено*. Makalam: выключено |
+| Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload`, до 6 файлов, ≤ 10 МБ | Как публикация |
+| Лимит текста | ⛔ клиентского лимита нет, проверяет сервер | ✅ 500 символов (`postRules` из root-loader) | Показывается в форме |
+| Проверка после потерянного ответа | 🔎 `GET /pikirler/user/{username}`, сверка текста и времени | 🔎 профиль `/@user/_.data`; повтор безопасен благодаря `key` | Реализовано |
+| Список диалогов | ☑️ `GET /conversations?skip&take` | 🔎 `GET /chat-api/conversations` | Teswirler: включено. Makalam: выключено |
+| История чата | 🔎 `GET /conversations/{id}/messages?take&cursor` | 🔎 `…/messages?limit&before_seq` | Как список |
+| Отправка ответа | ☑️ `POST /conversations/{id}/messages {content}` | 🔎 `POST …/messages {client_id, kind, text}` | Как список |
+| Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
+| Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
+
+\* Публикация в Teswirler использует тот же REST API и тот же токен, что и подтверждённые ботом эндпоинты.
+Сам вызов `POST /pikirler` с тестовым аккаунтом ещё не выполнялся, см. «Что осталось проверить».
+
+Маршруты записи Makalam можно включить для проверки только в DEBUG-сборке: «Hasaplar» → «Synag (DEBUG)» →
+переключатель, затем перезапуск приложения. В Release они всегда выключены.
+
+### Каких серверных интерфейсов не хватает
+
+**Makalam**
+1. Публичный API с токенами вместо cookie+CSRF-маршрутов веб-приложения: вход, `GET /me`, создание поста,
+   загрузка фото, чаты.
+2. Хронологическая анонимная лента (`source=latest`) и отдельный список статей с курсором.
+   Без этого склейка с Teswirler не может гарантировать порядок для постов Makalam (см. ниже).
+3. Вход через Google для нативных клиентов: OAuth с PKCE и redirect на custom scheme / universal link
+   с одноразовым кодом, который приложение обменивает на токены.
+
+**Teswirler**
+1. Обмен одноразового кода на сессию после Google-входа для нативного клиента. Это та же схема, что
+   предложена в `bot/docs/google-login.md`: страница подтверждения на сайте → код → обмен server-to-server
+   или через приложение с PKCE.
+2. Идемпотентность `POST /pikirler` и `POST /conversations/{id}/messages` (заголовок `Idempotency-Key` или
+   поле `clientId`). Сейчас после потерянного ответа приложение ищет пост в профиле, а для сообщения
+   перечитывает историю. Без ключа повтор может создать дубль, поэтому автоматически он не делается.
+3. Опубликованное ограничение длины pikir, например в ответе `/auth/me` или в конфиге.
+
+## Как сделаны требования
+
+- **Склейка лент** (`FeedMerger`). У каждого сайта своя позиция пагинации. Элемент показывается, только
+  когда ни один ещё не исчерпанный источник уже не может прислать что-то новее. Граница источника — самая
+  старая дата, которую он уже отдал (включая отфильтрованные элементы). «Горизонт» — максимум этих границ.
+  Догружается источник, который сейчас держит горизонт. Размер страниц у сайтов разный (Teswirler 20,
+  Makalam 20, в тестах 5 против 20), на порядок это не влияет. Дубликаты отсекаются по `ItemKey(site, id)`.
+  Упавший источник не держит ленту: показывается второй сайт и плашка «Makalam elýeterli däl» с кнопкой
+  «Gaýtala», а после повтора посты вливаются по местам. Фильтр «Hemmesi / Makalam / Teswirler» учитывает
+  только выбранные источники.
+  *Ограничение:* лента Makalam ранжированная, поэтому для неё гарантия «не пропустить более свежий пост»
+  невозможна без хронологического API. Поздно пришедший более новый пост Makalam вставляется на своё место
+  по времени.
+- **Ýaz.** Первым идёт выбор сайта (сегменты Makalam/Teswirler). Затем активный аккаунт выбранного сайта
+  или кнопка «… saýtyna gir», лимит, фото и поля. На кнопке написан адресат: «Teswirler saýtynda çap et» /
+  «Опубликовать в Teswirler». Черновик хранится отдельно для каждого сайта (Application Support) и
+  сохраняется при каждом изменении, при ошибке и при уходе на вход. Двойное нажатие блокируется фазой
+  `.publishing`. При потерянном ответе (`APIError.uncertain`) приложение сначала ищет пост и только потом
+  предлагает решение. Подтверждённый пост открывается и добавляется в Pikirler.
+- **Hatlar.** Диалоги хранятся по `ConversationKey(site, id)`, поэтому одинаковый ник или ID на двух
+  сайтах дают две строки. В чате показаны источник и «@account hökmünde · Teswirler». История и отправка
+  идут через клиент сайта диалога (`ChatSendCoordinator`). Статус («Iberilýär…», ✓, ошибка с повтором,
+  «Serwer jogap bermedi») берётся из ответа сервера; при потере ответа история перечитывается.
+- **Секреты.** Пароль уходит только выбранному сайту и нигде не сохраняется. Токены и cookie хранятся
+  в Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), отдельно для каждого сайта. Публичные
+  ленты работают без входа. Моковых данных в приложении нет: фейковые клиенты есть только в тестах.
+
+## Проверки, которые реально выполнены (Windows 11, Swift 6.4, 22.11.2026)
+
+| Проверка | Как | Результат |
+| --- | --- | --- |
+| Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
+| Синтаксис всех 30 Swift-файлов | `swiftc -parse` | OK |
+| Сборка ядра | `swift build --build-system native` | OK |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **25/25 пройдено** |
+| — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
+| — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
+| — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
+| — сохранение черновика | `testDraftIsSavedPerSiteAndSurvivesReload` (текст, фото, ключ повтора; раздельно по сайтам) | ✅ |
+| — публикация на выбранный сайт | `testPublishGoesOnlyToTheSelectedSite`, `testLostResponseChecksForThePostBeforeRetry`, `testTextLimitIsCheckedPerSite` | ✅ |
+| — ответ в нужный диалог и статус по серверу | `testReplyGoesToTheConversationOfItsOwnSite`, `testChatStatusComesFromServerAnswer` | ✅ |
+| — разбор реальных ответов | `ParsingTests` на сохранённых фикстурах обоих сайтов | ✅ |
+| Живые запросы через клиенты приложения | `LiveCheck` | **Все проверки пройдены**: по 20 постов на странице у каждого сайта; страница 2 без пересечений; пост с ответами; статьи с разбором HTML (45 и 29 блоков); склеенная лента из 119 постов (Makalam 39, Teswirler 80) отсортирована и без дублей; запись без сессии отклоняется локально, а маршруты Makalam выключены |
+
+Вход и запись под аккаунтом не выполнялись. Тестовых аккаунтов в этой сессии не было, а входить
+под личными аккаунтами в production я не стал.
+
+## Что осталось проверить на macOS
+
+1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
+   только синтаксически: типы SwiftUI и UIKit не проверялись.
+2. `xcodebuild … test`: те же 25 тестов внутри app-хоста.
+3. В симуляторе вручную:
+   - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
+   - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
+   - открыть пост и статью обоих сайтов, проверить ссылки, картинки и «Paýlaş» (каноническая ссылка);
+   - во вкладке Ýaz начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться.
+4. С **тестовым** аккаунтом Teswirler:
+   - сначала `python Tools/probe_auth.py teswirler`: печатает только названия полей `/auth/me`,
+     `/conversations`, `/messages`;
+   - вход в приложении, публикация pikir с фото (ушла только в Teswirler, открылся новый пост);
+   - режим «Network Link Conditioner → 100% Loss» во время отправки: проверка поиска поста;
+   - ответ в диалог, статус ✓; одинаковый ник на Makalam не должен затрагиваться.
+5. С **тестовым** аккаунтом Makalam: `python Tools/probe_auth.py makalam`, затем DEBUG-переключатель и те же
+   сценарии. Если всё подтвердится, в `MakalamClient.init` поменять `.unverified` на `.available`
+   и обновить таблицу.
+6. Доступность: VoiceOver на карточках и Dynamic Type (тексты заданы фиксированным кеглем, как на makalam.com;
+   при необходимости перевести на `relativeTo:`).
+
+## Безопасность локальных файлов
+
+`data.txt` в корне проекта содержит логины и пароли. Файл внесён в `.gitignore` и не входит в Xcode-таргеты,
+но его лучше удалить и сменить эти пароли: они были переданы открытым текстом. Для проверок нужны отдельные
+тестовые аккаунты.

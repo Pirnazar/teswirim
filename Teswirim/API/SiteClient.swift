@@ -1,0 +1,47 @@
+import Foundation
+
+/// One client per site. Clients never share sessions, cookies or tokens.
+public protocol SiteClient: AnyObject, Sendable {
+    var site: Site { get }
+    var capabilities: SiteCapabilities { get }
+
+    // Public reading (no sign-in)
+    func pikirPage(cursor: String?) async throws -> SourcePage
+    func articlePage(cursor: String?) async throws -> SourcePage
+    func thread(for item: FeedItem) async throws -> PostThread
+    func moreReplies(for item: FeedItem, cursor: String) async throws -> CommentPage
+    func article(for item: FeedItem) async throws -> ArticleDetail
+    func articleComments(_ detail: ArticleDetail, cursor: String?) async throws -> CommentPage
+
+    // Session
+    func restoredAccount() async -> Account?
+    func signIn(identifier: String, password: String) async throws -> Account
+    func signOut() async
+
+    // Writing
+    func publish(_ draft: PikirDraft) async throws -> PublishOutcome
+    /// After an uncertain publish: looks for the post among the account's newest posts.
+    func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem?
+
+    // Chats
+    func conversations(cursor: String?) async throws -> ConversationPage
+    func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage
+    func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
+    func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async
+}
+
+public enum ClientFactory {
+    /// `allowUnverifiedWrites` turns on Makalam write paths that were reconstructed from the
+    /// web client but not yet exercised with a test account (DEBUG verification only).
+    public static func make(store: SecretStore, allowUnverifiedWrites: Bool = false) -> [Site: SiteClient] {
+        [
+            .teswirler: TeswirlerClient(vault: SessionVault(store: store, site: .teswirler)),
+            .makalam: MakalamClient(vault: SessionVault(store: store, site: .makalam), allowUnverifiedWrites: allowUnverifiedWrites),
+        ]
+    }
+}
+
+/// Text normalisation used when matching a just-published post after a lost response.
+public func normalizedPostText(_ s: String) -> String {
+    s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+}

@@ -1,0 +1,27 @@
+# Local credentials must never be committed or bundled
+data.txt
+*.secret
+.env
+.env.*
+*.p8
+*.p12
+*.mobileprovision
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+Config/Local.xcconfig
+*.xcarchive/
+*.xcresult/
+*.ipa
+
+# SwiftPM (Windows/Linux core checks)
+.build/
+.swiftpm/
+Package.resolved
+
+.DS_Store
+Thumbs.db
+__pycache__/

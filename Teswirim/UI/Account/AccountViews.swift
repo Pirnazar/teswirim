@@ -1,0 +1,161 @@
+import SwiftUI
+
+/// Sign-in for exactly one site. The password is sent only to that site's API and never stored;
+/// the resulting tokens/cookies go to that site's own Keychain item.
+struct LoginView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let site: Site
+
+    @State private var identifier = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        let caps = model.clients[site]!.capabilities
+        let googleNote: String? = {
+            if case .unavailable(let key) = caps.googleLogin { return L10n.t(key) }
+            return nil
+        }()
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 8) {
+                        SourceBadge(site: site)
+                        Text(L10n.f("login.only", site.displayName)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    }
+                }
+                switch caps.login {
+                case .available:
+                    Section {
+                        TextField(L10n.t(site == .teswirler ? "login.identifier.teswirler" : "login.identifier.makalam"), text: $identifier)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField(L10n.t("login.password"), text: $password)
+                            .textContentType(.password)
+                    } footer: {
+                        Text(L10n.t("login.footer"))
+                    }
+                    if let error {
+                        Section { Text(error).foregroundStyle(Theme.danger) }
+                    }
+                    Section {
+                        Button {
+                            Task { await signIn() }
+                        } label: {
+                            HStack {
+                                if busy { ProgressView() }
+                                Text(L10n.f("login.button.site", site.displayName)).frame(maxWidth: .infinity)
+                            }
+                        }
+                        .disabled(busy || identifier.isEmpty || password.isEmpty)
+                    }
+                case .unverified(let key), .unavailable(let key):
+                    Section { Text(L10n.t(key)).foregroundStyle(Theme.muted) }
+                }
+                Section(L10n.t("login.google")) {
+                    if let googleNote {
+                        Text(googleNote).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    }
+                    Link(L10n.f("login.openSite", site.displayName), destination: site.webBase)
+                }
+            }
+            .navigationTitle(site.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.t("action.close")) { dismiss() } }
+            }
+        }
+    }
+
+    private func signIn() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await model.signIn(site, identifier: identifier.trimmingCharacters(in: .whitespaces), password: password)
+            password = ""
+            dismiss()
+        } catch {
+            self.error = APIError.from(error).userMessage
+        }
+    }
+}
+
+struct AccountsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(DevFlags.unverifiedMakalamKey) private var allowUnverifiedMakalam = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Site.allCases) { site in
+                    Section(site.displayName) {
+                        if let account = model.account(site) {
+                            HStack(spacing: 12) {
+                                AvatarView(url: account.avatarURL, name: account.username, size: 36)
+                                VStack(alignment: .leading) {
+                                    Text(account.name.isEmpty ? account.username : account.name).font(.system(size: 15, weight: .semibold))
+                                    Text("@\(account.username)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            Button(L10n.t("accounts.signOut"), role: .destructive) { Task { await model.signOut(site) } }
+                        } else {
+                            Text(L10n.t("accounts.signedOut")).foregroundStyle(Theme.muted)
+                            Button(L10n.f("login.button.site", site.displayName)) {
+                                dismiss()
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 350_000_000)
+                                    model.loginSite = site
+                                }
+                            }
+                        }
+                        CapabilitySummary(caps: model.clients[site]!.capabilities)
+                    }
+                }
+                #if DEBUG
+                Section {
+                    Toggle(L10n.t("dev.unverifiedMakalam"), isOn: $allowUnverifiedMakalam)
+                } header: {
+                    Text(L10n.t("dev.header"))
+                } footer: {
+                    Text(L10n.t("dev.unverifiedMakalam.footer"))
+                }
+                #endif
+            }
+            .navigationTitle(L10n.t("accounts.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button(L10n.t("action.close")) { dismiss() } }
+            }
+        }
+    }
+}
+
+struct CapabilitySummary: View {
+    let caps: SiteCapabilities
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row("caps.row.read", .available)
+            row("caps.row.login", caps.login)
+            row("caps.row.publish", caps.publish)
+            row("caps.row.photos", caps.photos)
+            row("caps.row.chats", caps.chats)
+        }
+        .font(.system(size: 13))
+    }
+
+    private func row(_ key: String, _ status: CapabilityStatus) -> some View {
+        HStack(spacing: 6) {
+            switch status {
+            case .available: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
+            case .unverified: Image(systemName: "questionmark.circle.fill").foregroundStyle(Theme.warn)
+            case .unavailable: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
+            }
+            Text(L10n.t(key)).foregroundStyle(Theme.fg)
+        }
+    }
+}

@@ -1,0 +1,2 @@
+// Copy to Config/Local.xcconfig to sign iPhone builds from your local Xcode.
+// DEVELOPMENT_TEAM = ABCDE12345

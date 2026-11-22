@@ -1,0 +1,350 @@
+import SwiftUI
+
+/// A pikir and its replies, loaded from the site the post belongs to.
+struct PostDetailView: View {
+    @Environment(AppModel.self) private var model
+    let item: FeedItem
+
+    @State private var post: FeedItem?
+    @State private var replies: [Comment] = []
+    @State private var nextCursor: String?
+    @State private var error: String?
+    @State private var loading = false
+
+    private var client: SiteClient? { model.clients[item.key.site] }
+
+    var body: some View {
+        let shown = post ?? item
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(shown.author.displayName).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.fg)
+                                SourceBadge(site: shown.key.site)
+                            }
+                            Text("@\(shown.author.username)").font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    if !shown.text.isEmpty {
+                        RichText(shown.text).font(.system(size: 17)).foregroundStyle(Theme.body).textSelection(.enabled)
+                    }
+                    if !shown.images.isEmpty { ImageGrid(images: shown.images) }
+                    Text(RelativeTime.full(shown.publishedAt)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    CountersRow(item: shown)
+                }
+                .padding(Theme.Metrics.rowPadding)
+                Hairline()
+
+                CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
+                                emptyKey: "post.noReplies") { Task { await loadMore() } } retry: { Task { await load() } }
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle(L10n.t("post.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(L10n.t("action.share"))
+            }
+        }
+        .refreshable { await load() }
+        .task { if post == nil { await load() } }
+    }
+
+    private func load() async {
+        guard let client else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let thread = try await client.thread(for: item)
+            post = thread.post
+            replies = thread.replies.comments
+            nextCursor = thread.replies.nextCursor
+            error = nil
+        } catch {
+            self.error = APIError.from(error).userMessage
+        }
+    }
+
+    private func loadMore() async {
+        guard let client, let cursor = nextCursor, !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await client.moreReplies(for: item, cursor: cursor)
+            let known = Set(replies.map(\.key))
+            replies += page.comments.filter { !known.contains($0.key) }
+            nextCursor = page.nextCursor
+        } catch {
+            self.error = APIError.from(error).userMessage
+        }
+    }
+}
+
+struct CommentsSection: View {
+    let comments: [Comment]
+    let error: String?
+    let loading: Bool
+    let hasMore: Bool
+    let emptyKey: String
+    let more: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let error {
+                HStack {
+                    Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger)
+                    Spacer()
+                    Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary))
+                }
+                .padding(Theme.Metrics.rowPadding)
+            }
+            ForEach(comments) { comment in
+                CommentRow(comment: comment)
+                Hairline()
+            }
+            if loading {
+                ProgressView().frame(maxWidth: .infinity).padding(20)
+            } else if hasMore {
+                Button(L10n.t("comments.more"), action: more)
+                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                    .frame(maxWidth: .infinity).padding(16)
+            } else if comments.isEmpty && error == nil {
+                Text(L10n.t(emptyKey)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity).padding(24)
+            }
+        }
+    }
+}
+
+struct CommentRow: View {
+    let comment: Comment
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AvatarView(url: comment.author.avatarURL, name: comment.author.displayName, size: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(comment.author.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+                    if let date = comment.createdAt {
+                        Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    }
+                }
+                if let to = comment.replyToUsername {
+                    Text(L10n.f("comment.replyTo", to)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+                RichText(comment.text).font(.system(size: 15)).foregroundStyle(Theme.body)
+                if !comment.images.isEmpty { ImageGrid(images: comment.images) }
+                HStack(spacing: 18) {
+                    if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
+                    if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
+                }
+                .labelStyle(CompactLabelStyle())
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.horizontal, Theme.Metrics.rowPadding)
+        .padding(.vertical, 10)
+    }
+}
+
+// MARK: - Article reader
+
+/// Native reader: cover, title, author line, then the article HTML converted to native blocks.
+/// Comments come from the site where the article is published.
+struct ArticleReaderView: View {
+    @Environment(AppModel.self) private var model
+    let item: FeedItem
+
+    @State private var detail: ArticleDetail?
+    @State private var blocks: [HTMLBlock] = []
+    @State private var comments: [Comment] = []
+    @State private var commentsCursor: String?
+    @State private var error: String?
+    @State private var commentsError: String?
+    @State private var loadingComments = false
+
+    private var client: SiteClient? { model.clients[item.key.site] }
+
+    var body: some View {
+        let shown = detail?.item ?? item
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let cover = shown.coverURL {
+                    AsyncImage(url: cover) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
+                    }
+                    .frame(height: 220)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    if let title = shown.title {
+                        Text(title).font(.system(size: 28, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.fg)
+                    }
+                    HStack(spacing: 10) {
+                        AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(shown.author.displayName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg)
+                                SourceBadge(site: shown.key.site)
+                            }
+                            Text(metaLine(shown)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    Hairline()
+                    if let error {
+                        VStack(spacing: 10) {
+                            Text(error).foregroundStyle(Theme.danger)
+                            Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else if detail == nil {
+                        ProgressView().frame(maxWidth: .infinity).padding(30)
+                    } else {
+                        ArticleBody(blocks: blocks)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
+
+                if detail != nil {
+                    Hairline()
+                    Text(L10n.t("article.comments"))
+                        .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.fg)
+                        .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 16).padding(.bottom, 4)
+                    CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
+                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments") {
+                        Task { await loadComments(more: true) }
+                    } retry: { Task { await loadComments(more: false) } }
+                }
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle(L10n.t("article.title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(L10n.t("action.share"))
+            }
+        }
+        .task { if detail == nil { await load() } }
+    }
+
+    private func metaLine(_ item: FeedItem) -> String {
+        var parts = [item.publishedAt.formatted(.dateTime.day().month(.abbreviated).year())]
+        if let minutes = item.readMinutes { parts.append(L10n.f("article.minutes", minutes)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func load() async {
+        guard let client else { return }
+        do {
+            let loaded = try await client.article(for: item)
+            blocks = HTMLBlocks.parse(loaded.html, baseURL: item.key.site.webBase)
+            detail = loaded
+            error = nil
+            await loadComments(more: false)
+        } catch {
+            self.error = APIError.from(error).userMessage
+        }
+    }
+
+    private func loadComments(more: Bool) async {
+        guard let client, let detail, !loadingComments else { return }
+        loadingComments = true
+        defer { loadingComments = false }
+        do {
+            let page = try await client.articleComments(detail, cursor: more ? commentsCursor : nil)
+            if more {
+                let known = Set(comments.map(\.key))
+                comments += page.comments.filter { !known.contains($0.key) }
+            } else {
+                comments = page.comments
+            }
+            commentsCursor = page.nextCursor
+            commentsError = nil
+        } catch {
+            commentsError = APIError.from(error).userMessage
+        }
+    }
+}
+
+struct ArticleBody: View {
+    let blocks: [HTMLBlock]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                view(for: block)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func view(for block: HTMLBlock) -> some View {
+        switch block {
+        case .heading(let level, let runs):
+            Text(Self.attributed(runs))
+                .font(.system(size: level <= 2 ? 24 : (level == 3 ? 20 : 18), weight: .bold))
+                .foregroundStyle(Theme.fg)
+                .padding(.top, 6)
+        case .paragraph(let runs):
+            Text(Self.attributed(runs)).font(Theme.readerBody).lineSpacing(6).foregroundStyle(Theme.body)
+        case .image(let url, let caption):
+            VStack(alignment: .leading, spacing: 6) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFit() } else { Theme.surface.frame(height: 200) }
+                }
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                if let caption { Text(caption).font(.system(size: 13)).foregroundStyle(Theme.muted) }
+            }
+        case .listItem(let marker, let depth, let runs):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(marker).font(Theme.readerBody).foregroundStyle(Theme.muted)
+                Text(Self.attributed(runs)).font(Theme.readerBody).lineSpacing(5).foregroundStyle(Theme.body)
+            }
+            .padding(.leading, CGFloat(depth) * 18)
+        case .quote(let runs):
+            HStack(spacing: 12) {
+                Rectangle().fill(Theme.border).frame(width: 3)
+                Text(Self.attributed(runs)).font(Theme.readerBody.italic()).foregroundStyle(Theme.muted)
+            }
+        case .code(let text):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text).font(.system(size: 14, design: .monospaced)).foregroundStyle(Theme.fg).padding(12)
+            }
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+        case .rule:
+            Hairline()
+        }
+    }
+
+    static func attributed(_ runs: [InlineRun]) -> AttributedString {
+        var out = AttributedString()
+        for run in runs {
+            var part = AttributedString(run.text)
+            var font = Font.system(size: 18)
+            if run.code { font = .system(size: 16, design: .monospaced) }
+            if run.bold { font = font.bold() }
+            if run.italic { font = font.italic() }
+            if run.bold || run.italic || run.code { part.font = font }
+            if let link = run.link {
+                part.link = link
+                part.foregroundColor = Theme.accent
+                part.underlineStyle = .single
+            }
+            out += part
+        }
+        return out
+    }
+}
