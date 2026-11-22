@@ -494,6 +494,23 @@
         }
       }
     },
+    "chat.attachment.post": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📝 Пост"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📝 Ýazgy"
+          }
+        }
+      }
+    },
     "chat.attachment.video": {
       "extractionState": "manual",
       "localizations": {
@@ -1561,6 +1578,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hemmesi"
+          }
+        }
+      }
+    },
+    "link.openInBrowser": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть в браузере"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brauzerde aç"
           }
         }
       }

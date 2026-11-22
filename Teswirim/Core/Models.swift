@@ -301,6 +301,10 @@ public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     public var isDeleted: Bool
     public var senderUsername: String?
+    /// Link cards the site attached to the message (Makalam `link_cards`).
+    public var linkCards: [LinkPreview] = []
+    /// A post shared into the chat (Makalam message kind `post`).
+    public var sharedPost: QuotedPost?
     public init(id: String, conversation: ConversationKey, text: String, createdAt: Date?, isMine: Bool,
                 senderName: String? = nil, seq: Int? = nil, clientID: String? = nil, delivery: Delivery = .sent,
                 attachments: [MediaImage] = [], replyTo: ReplyPreview? = nil, reactions: [Reaction] = [],

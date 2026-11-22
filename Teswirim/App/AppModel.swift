@@ -43,6 +43,8 @@ final class AppModel {
     var showAccounts = false
     /// Full-screen photo / video viewer.
     var viewer: MediaViewerItem?
+    /// In-app browser for web links that are not posts, articles or profiles of the two sites.
+    var browser: BrowserLink?
 
     func showMedia(_ media: [MediaImage], at index: Int) {
         guard media.indices.contains(index) else { return }

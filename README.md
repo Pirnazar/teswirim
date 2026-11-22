@@ -247,6 +247,12 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   на ответ становится постом с этим `parent`. Есть фото (Teswirler — одно, Makalam — до 6) и счётчик лимита
   500 знаков у Makalam. Двойное нажатие блокируется. При ошибке текст остаётся. Если ответ сервера потерян,
   ответы перечитываются: у Makalam повтор с тем же `key` безопасен, у Teswirler ключ новый.
+- **Ссылки.** В тексте постов, ответов и сообщений ссылки подчёркнуты. В своих пузырях чата они окрашены
+  цветом текста пузыря: раньше они красились цветом акцента и сливались с фоном. Ссылки на профили, посты и
+  статьи обоих сайтов (`/@user`, `/@user/post/{id}`, `/{slug}-{id}/`, `/pikirler/{id}`, `/{slug}`) открываются
+  внутри приложения (`SiteLink`). Остальные открываются во встроенном браузере (`SFSafariViewController`),
+  почта и телефон — системой. Если пост по ссылке не загрузился, есть «Brauzerde aç». В чате Makalam под
+  сообщением показываются карточки ссылок (`link_cards`) и пересланные посты (`post`), их присылает сам сайт.
 - **Фото и ответы в чате Makalam.** Кнопка фото (до 6), превью с удалением, «Jogap ber» в меню сообщения
   (`reply_to_seq`). Пока идёт отправка, показывается пузырь с числом фото. При ошибке «Gaýtala» отправляет те
   же фото и ту же цитату с тем же `client_id`.
@@ -283,7 +289,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
 | Синтаксис всех 45 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **54/54 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **58/58 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -308,7 +314,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 54 теста внутри app-хоста.
+2. `xcodebuild … test`: те же 58 тестов внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;

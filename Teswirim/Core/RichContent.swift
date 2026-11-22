@@ -185,3 +185,60 @@ public struct Reaction: Hashable, Sendable {
         return order.map { Reaction(emoji: $0, count: counts[$0] ?? 1, mine: mine.contains($0)) }
     }
 }
+
+// MARK: - Links to the two sites
+
+/// A link that points at content of one of the two sites and can be opened natively.
+public enum SiteLink: Equatable, Sendable {
+    case profile(Site, String)
+    case post(FeedItem)
+    case article(FeedItem)
+
+    /// Pages of the sites that are not posts or articles (opened in the browser).
+    static let teswirlerReserved: Set<String> = [
+        "pikirler", "makalalar", "bildirisler", "sahsy-hat", "tolegler", "login", "register", "auth", "search",
+        "gozleg", "settings", "sazlamalar", "about", "privacy", "terms", "rules", "admin", "api", "blogs", "users",
+    ]
+
+    /// Recognises `@user` profiles, Makalam `/@user/post/{id}` and article `/{slug}-{id}/`, Teswirler
+    /// `/pikirler/{id}` and article `/{slug}`. Anything else returns nil (opened in the browser).
+    public static func parse(_ url: URL) -> SiteLink? {
+        guard let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        let site: Site
+        if host == "makalam.com" || host.hasSuffix(".makalam.com") { site = .makalam }
+        else if host == "teswirler.com" || host.hasSuffix(".teswirler.com") { site = .teswirler }
+        else { return nil }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard let first = parts.first else { return nil }
+        if first.hasPrefix("@"), first.count > 1 {
+            let username = String(first.dropFirst())
+            if site == .makalam, parts.count == 3, parts[1] == "post", Int(parts[2]) != nil {
+                return .post(stub(site, .pikir, id: parts[2], ref: "/\(first)/post/\(parts[2])", url: url, username: username))
+            }
+            return parts.count == 1 ? .profile(site, username) : nil
+        }
+        switch site {
+        case .makalam:
+            // Article paths end with "-{id}/" (e.g. /dsa-da-o-1-...-1754/); `URL.path` drops the final slash.
+            guard parts.count == 1, first.contains("-"), let id = first.split(separator: "-").last, Int(id) != nil else { return nil }
+            return .article(stub(site, .article, id: String(id), ref: "/\(first)/", url: url, username: ""))
+        case .teswirler:
+            if parts.count == 2, first == "pikirler" {
+                return .post(stub(site, .pikir, id: parts[1], ref: parts[1], url: url, username: ""))
+            }
+            guard parts.count == 1, !teswirlerReserved.contains(first.lowercased()) else { return nil }
+            return .article(stub(site, .article, id: first, ref: first, url: url, username: ""))
+        }
+    }
+
+    /// Placeholder item: the detail screen loads the real post or article by `detailRef`.
+    static func stub(_ site: Site, _ kind: ContentKind, id: String, ref: String, url: URL, username: String) -> FeedItem {
+        FeedItem(key: ItemKey(site: site, id: id), kind: kind, author: Author(username: username, name: ""),
+                 publishedAt: Date(timeIntervalSince1970: 0), text: "", webURL: url, detailRef: ref)
+    }
+}
+
+public extension FeedItem {
+    /// Built from a link; the detail screen shows a spinner until the real item arrives.
+    var isLinkStub: Bool { publishedAt.timeIntervalSince1970 == 0 && text.isEmpty && title == nil }
+}

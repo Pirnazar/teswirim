@@ -569,6 +569,7 @@ public actor MakalamClient: SiteClient {
             case "image": return L10n.t("chat.attachment.photo")
             case "video": return L10n.t("chat.attachment.video")
             case "voice", "audio": return L10n.t("chat.attachment.voice")
+            case "post": return L10n.t("chat.attachment.post")
             case .some(let kind) where kind != "text": return "[\(kind)]"
             default: return nil
             }
@@ -615,12 +616,18 @@ public actor MakalamClient: SiteClient {
             return ReplyPreview(senderName: (r["user"] ?? r["author"]).map { author($0).displayName }, text: body)
         }
         let user = j["user"] ?? j["author"]
-        return ChatMessage(id: id, conversation: conversation, text: deleted ? L10n.t("chat.deleted") : text,
+        var message = ChatMessage(id: id, conversation: conversation, text: deleted ? L10n.t("chat.deleted") : text,
                            createdAt: j["created"]?.date, isMine: j["mine"]?.bool ?? false,
                            senderName: user.map { author($0).displayName }, seq: seq, clientID: j["client_id"]?.text,
                            attachments: attachments, replyTo: reply,
                            reactions: Reaction.grouped(j["reactions"]?.array ?? [], me: nil),
                            isDeleted: deleted, senderUsername: user?["username"]?.text)
+        if !deleted {
+            message.linkCards = (j["link_cards"]?.array ?? []).compactMap { link($0) }
+            message.sharedPost = quote(j["post"])
+            if message.sharedPost != nil && message.text == "[post]" { message.text = "" }
+        }
+        return message
     }
 
     /// `client_id` makes the send idempotent on the server, so a retry after an uncertain outcome is safe.

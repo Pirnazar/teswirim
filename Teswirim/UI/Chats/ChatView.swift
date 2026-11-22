@@ -384,10 +384,21 @@ struct MessageBubble: View {
                 Label(L10n.t("chat.deleted"), systemImage: "nosign").font(.system(size: 14).italic())
                     .foregroundStyle(foreground.opacity(0.7))
             } else if !message.text.isEmpty {
-                RichText(message.text, site: site)
+                RichText(message.text, site: site, onAccent: message.isMine)
                     .font(.system(size: 15))
                     .foregroundStyle(foreground)
                     .tint(message.isMine ? Theme.onAccent : Theme.accent)
+            }
+            // Cards the site attached: link previews and a post shared into the chat.
+            ForEach(message.linkCards, id: \.url) { card in
+                LinkCardView(link: card)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+                    .frame(maxWidth: 260)
+            }
+            if let shared = message.sharedPost {
+                QuoteCard(quote: shared)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+                    .frame(maxWidth: 260)
             }
         }
         .padding(.horizontal, message.attachments.isEmpty ? 12 : 6)

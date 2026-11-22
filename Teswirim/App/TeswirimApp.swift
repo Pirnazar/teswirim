@@ -66,6 +66,9 @@ struct RootView: View {
         .fullScreenCover(item: $model.viewer) { item in
             MediaViewer(media: item.media, start: item.index)
         }
+        .sheet(item: $model.browser) { link in
+            SafariView(url: link.url).ignoresSafeArea()
+        }
     }
 }
 

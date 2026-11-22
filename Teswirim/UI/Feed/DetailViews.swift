@@ -19,6 +19,9 @@ struct PostDetailView: View {
         let shown = post ?? item
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if shown.isLinkStub && post == nil {
+                    LinkStubState(url: item.webURL, error: error, loading: loading) { Task { await load() } }
+                } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
                     HStack(spacing: 10) {
@@ -44,6 +47,7 @@ struct PostDetailView: View {
                 }
                 .padding(Theme.Metrics.rowPadding)
                 Hairline()
+                }
 
                 CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
                                 emptyKey: "post.noReplies", onReply: { replyingTo = $0 }) { Task { await loadMore() } } retry: { Task { await load() } }
@@ -235,7 +239,11 @@ struct ArticleReaderView: View {
                     if let error {
                         VStack(spacing: 10) {
                             Text(error).foregroundStyle(Theme.danger)
-                            Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                            HStack(spacing: 10) {
+                                Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                                Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: item.webURL) }
+                                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                            }
                         }
                         .frame(maxWidth: .infinity)
                     } else if detail == nil {
@@ -401,5 +409,33 @@ struct ArticleBody: View {
             out += part
         }
         return out
+    }
+}
+
+/// Shown while a post or article opened from a link loads (only its address is known), with the site
+/// as a fallback if it cannot be loaded.
+struct LinkStubState: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model
+    let url: URL
+    let error: String?
+    let loading: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let error {
+                Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary))
+                    Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: url) }
+                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(40)
     }
 }

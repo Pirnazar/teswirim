@@ -171,3 +171,53 @@ final class RichContentTests: XCTestCase {
         XCTAssertNil(item.repostedBy)
     }
 }
+
+/// Links to the two sites open natively; everything else goes to the browser.
+final class SiteLinkTests: XCTestCase {
+    private func parse(_ s: String) -> SiteLink? { SiteLink.parse(URL(string: s)!) }
+
+    func testProfiles() {
+        XCTAssertEqual(parse("https://makalam.com/@festus/"), .profile(.makalam, "festus"))
+        XCTAssertEqual(parse("https://teswirler.com/@billygenius98"), .profile(.teswirler, "billygenius98"))
+    }
+
+    func testPostsAndArticles() throws {
+        guard case .post(let mk) = parse("https://makalam.com/@festus/post/10627") else { return XCTFail() }
+        XCTAssertEqual(mk.key, ItemKey(site: .makalam, id: "10627"))
+        XCTAssertEqual(mk.detailRef, "/@festus/post/10627")
+        XCTAssertEqual(mk.author.username, "festus")
+        XCTAssertTrue(mk.isLinkStub)
+
+        guard case .article(let art) = parse("https://makalam.com/dsa-da-o-1-o-log-n-1754/") else { return XCTFail() }
+        XCTAssertEqual(art.detailRef, "/dsa-da-o-1-o-log-n-1754/")
+
+        guard case .post(let tw) = parse("https://teswirler.com/pikirler/a1fcd5d0-4741") else { return XCTFail() }
+        XCTAssertEqual(tw.detailRef, "a1fcd5d0-4741")
+        guard case .article(let blog) = parse("https://teswirler.com/atasy-aridir") else { return XCTFail() }
+        XCTAssertEqual(blog.detailRef, "atasy-aridir")
+    }
+
+    func testOtherPagesStayInTheBrowser() {
+        XCTAssertNil(parse("https://teswirler.com/bildirisler"))
+        XCTAssertNil(parse("https://teswirler.com/sahsy-hat/5"))
+        XCTAssertNil(parse("https://makalam.com/notifications/"))
+        XCTAssertNil(parse("https://makalam.com/"))
+        XCTAssertNil(parse("https://example.com/@festus"))
+        XCTAssertNil(parse("mailto:a@b.c"))
+    }
+
+    /// Makalam chat messages carry `link_cards` and a shared `post`.
+    func testMakalamChatCardsAndSharedPost() throws {
+        let json = try JSONValue(data: Data(#"""
+        {"seq": 3, "kind": "post", "text": "", "created": "2026-11-22T10:00:00+05:00", "mine": false,
+         "link_cards": [{"url": "https://example.com/a", "domain": "example.com", "title": "A", "image": "/cdn/a.webp"}],
+         "post": {"id": 10627, "path": "/@festus/post/10627", "author": {"username": "festus", "name": "Saif"},
+                  "content": "Salam", "images": [], "published_date": "2026-11-21T22:22:35+05:00"}}
+        """#.utf8))
+        let m = try XCTUnwrap(MakalamClient.message(json, in: ConversationKey(site: .makalam, id: "1")))
+        XCTAssertEqual(m.linkCards.first?.domain, "example.com")
+        XCTAssertEqual(m.linkCards.first?.imageURL?.absoluteString, "https://makalam.com/cdn/a.webp")
+        XCTAssertEqual(m.sharedPost?.author.username, "festus")
+        XCTAssertEqual(m.text, "", "no placeholder text under a shared post")
+    }
+}

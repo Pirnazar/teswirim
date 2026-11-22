@@ -16,7 +16,7 @@ struct ComposeScreen: View {
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
-        .routing { route in router.path.append(route) }
+        .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
     }
 }
 
