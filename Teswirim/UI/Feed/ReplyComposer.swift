@@ -8,10 +8,26 @@ enum PhotoImport {
         var out: [Data] = []
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                  let jpeg = ComposeScreen.jpeg(image, maxBytes: maxBytes) else { continue }
+                  let jpeg = Self.jpeg(image, maxBytes: maxBytes) else { continue }
             out.append(jpeg)
         }
         return out
+    }
+
+    /// Re-encodes to JPEG (also strips location metadata) and shrinks to the site's size limit.
+    static func jpeg(_ image: UIImage, maxBytes: Int?) -> Data? {
+        var current = image
+        let longest = max(image.size.width, image.size.height)
+        if longest > 2048 {
+            let scale = 2048 / longest
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            current = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+        for quality in stride(from: 0.85, through: 0.35, by: -0.1) {
+            guard let data = current.jpegData(compressionQuality: quality) else { return nil }
+            if maxBytes == nil || data.count <= maxBytes! { return data }
+        }
+        return nil
     }
 }
 
