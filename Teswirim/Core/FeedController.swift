@@ -15,23 +15,42 @@ public final class FeedController {
     public var maxRoundsPerLoad = 6
 
     private let clients: [Site: SiteClient]
+    private let snapshots: FeedSnapshotStore?
     private var inFlight = false
+    /// Last list saved on disk, shown instantly at launch until the first pages arrive.
+    private var snapshot: [FeedItem] = []
+    /// True once the first pages answered (or failed); before that the snapshot is shown.
+    public private(set) var firstPagesArrived = false
 
-    public init(kind: ContentKind, clients: [Site: SiteClient]) {
+    /// Which sources page in date order. Makalam's anonymous `for_you` feed is ranked (README → "Makalam").
+    public nonisolated static let defaultOrdering: [Site: Bool] = [.makalam: false, .teswirler: true]
+    private let ordering: [Site: Bool]
+
+    public init(kind: ContentKind, clients: [Site: SiteClient], snapshots: FeedSnapshotStore? = nil,
+                chronological: [Site: Bool] = FeedController.defaultOrdering) {
         self.kind = kind
         self.clients = clients
-        self.merger = FeedController.makeMerger(clients: clients)
+        self.snapshots = snapshots
+        self.ordering = chronological
+        self.merger = FeedController.makeMerger(clients: clients, chronological: chronological)
+        self.snapshot = snapshots?.load(kind) ?? []
     }
 
-    /// Makalam's anonymous listing is ranked, not chronological (README → "Makalam").
     /// Sites without a client are disabled so they never hold the horizon back.
-    private static func makeMerger(clients: [Site: SiteClient]) -> FeedMerger {
-        var merger = FeedMerger(chronological: [.makalam: false, .teswirler: true])
+    private static func makeMerger(clients: [Site: SiteClient], chronological: [Site: Bool]) -> FeedMerger {
+        var merger = FeedMerger(chronological: chronological)
         for site in Site.allCases where clients[site] == nil { merger.disable(site) }
         return merger
     }
 
-    public var visible: [FeedItem] { merger.visible(for: filter) }
+    public var visible: [FeedItem] {
+        if showingSnapshot { return snapshot.filter { filter.includes($0.key.site) } }
+        return merger.visible(for: filter)
+    }
+    /// True while the list on screen is the saved snapshot from the previous launch.
+    public var showingSnapshot: Bool { !firstPagesArrived && !snapshot.isEmpty }
+    /// Late items kept off screen until `revealHeld()`.
+    public var heldCount: Int { merger.heldCount(for: filter) }
     public var failedSites: [Site] { merger.failedSites(for: filter) }
     public var canLoadMore: Bool { merger.canLoadMore(for: filter) }
     public var isLoading: Bool { filter.sites.contains { merger.state($0).phase == .loading } }
@@ -50,6 +69,29 @@ public final class FeedController {
         for site in Site.allCases where clients[site] != nil { merger.beginLoading(site) }
         notify()
         for (site, result) in await firstPages() { apply(result, site: site, to: &merger) }
+        // Snapshot rows the new pagination covers stay; older ones come back through paging.
+        for item in snapshot { keepOld(item, in: &merger) }
+        snapshot = []
+        firstPagesArrived = true
+        saveSnapshot()
+        notify()
+    }
+
+    private func keepOld(_ item: FeedItem, in merger: inout FeedMerger) {
+        let state = merger.state(item.key.site)
+        if state.isFailed || !state.isPending || item.publishedAt >= state.bound { merger.adopt(item) }
+    }
+
+    /// Saves the top of the current list for the next launch.
+    public func saveSnapshot() {
+        guard firstPagesArrived else { return }
+        snapshots?.save(Array(merger.visible(for: .all).prefix(FeedSnapshotStore.limit)), kind: kind)
+    }
+
+    /// Merges late items held off screen (the "N more" pill).
+    public func revealHeld() {
+        guard merger.heldCount(for: .all) > 0 else { return }
+        merger.revealHeld()
         notify()
     }
 
@@ -60,23 +102,22 @@ public final class FeedController {
         guard !isRefreshing else { return }
         isRefreshing = true
         notify()
-        var fresh = FeedController.makeMerger(clients: clients)
+        var fresh = FeedController.makeMerger(clients: clients, chronological: ordering)
         for (site, result) in await firstPages() { apply(result, site: site, to: &fresh) }
-        for item in merger.items.values {
-            let state = fresh.state(item.key.site)
-            if state.isFailed {
-                fresh.adopt(item) // keep showing what we had for a source that is down now
-            } else if !state.isPending || item.publishedAt >= state.bound {
-                fresh.adopt(item)
-            }
-        }
+        // Keep what we had where the new pagination covers it (a source that is down now keeps all
+        // its rows). Held items come back in place: refresh starts from the top anyway.
+        for item in merger.items.values { keepOld(item, in: &fresh) }
+        for item in snapshot { keepOld(item, in: &fresh) }
         // A failed source keeps its previous pagination so "retry" continues where it was.
         for site in Site.allCases where fresh.state(site).isFailed && merger.state(site).started {
             fresh.restoreState(merger.state(site), for: site, failure: fresh.state(site).phase)
         }
         merger = fresh
         started = true
+        firstPagesArrived = true
+        snapshot = []
         isRefreshing = false
+        saveSnapshot()
         notify()
     }
 
@@ -95,21 +136,47 @@ public final class FeedController {
 
     /// Fetches pages until at least one more item becomes visible for the current filter
     /// or nothing more can be loaded.
+    ///
+    /// Each round asks the source limiting the horizon and, in parallel, tops up ranked sources whose
+    /// look-ahead buffer runs low, so a slow ranked site never adds a sequential round trip.
     public func loadMore() async {
         guard !inFlight else { return }
         inFlight = true
         defer { inFlight = false }
         if !started { await start(); return }
+        guard firstPagesArrived else { return }
         for _ in 0..<maxRoundsPerLoad {
-            guard let site = merger.nextSourceToLoad(for: filter), let client = clients[site] else { break }
+            guard let primary = merger.nextSourceToLoad(for: filter) else { break }
+            let round = [primary] + merger.companionsToLoad(with: primary, for: filter)
             let before = visible.count
-            let cursor = merger.state(site).started ? merger.state(site).cursor : nil
-            merger.beginLoading(site)
+            // Rows already on screen must not move: late items newer than the last row are held.
+            let holdingAbove = visible.last?.publishedAt
+            var requests: [(Site, SiteClient, String?)] = []
+            for site in round {
+                guard let client = clients[site] else { continue }
+                requests.append((site, client, merger.state(site).started ? merger.state(site).cursor : nil))
+                merger.beginLoading(site)
+            }
+            guard !requests.isEmpty else { break }
             notify()
-            let result = await Self.fetch(client, cursor: cursor, kind: kind)
-            apply(result, site: site, to: &merger)
+            let results = await Self.fetchAll(requests, kind: kind)
+            for site in round {
+                if let result = results[site] { apply(result, site: site, to: &merger, holdingAbove: holdingAbove) }
+            }
             notify()
-            if visible.count > before || failedSites.contains(site) { break }
+            if visible.count > before || failedSites.contains(primary) { break }
+        }
+    }
+
+    nonisolated static func fetchAll(_ requests: [(Site, SiteClient, String?)], kind: ContentKind) async
+        -> [Site: Result<SourcePage, APIError>] {
+        await withTaskGroup(of: (Site, Result<SourcePage, APIError>).self) { group in
+            for (site, client, cursor) in requests {
+                group.addTask { (site, await FeedController.fetch(client, cursor: cursor, kind: kind)) }
+            }
+            var out: [Site: Result<SourcePage, APIError>] = [:]
+            for await (site, result) in group { out[site] = result }
+            return out
         }
     }
 
@@ -119,6 +186,7 @@ public final class FeedController {
         let state = merger.state(site)
         merger.beginLoading(site)
         notify()
+        // The retry banner sits at the top of the list, so the reader is there: merge in place.
         let result = await Self.fetch(client, cursor: state.started ? state.cursor : nil, kind: kind)
         apply(result, site: site, to: &merger)
         notify()
@@ -131,9 +199,10 @@ public final class FeedController {
         notify()
     }
 
-    private func apply(_ result: Result<SourcePage, APIError>, site: Site, to merger: inout FeedMerger) {
+    private func apply(_ result: Result<SourcePage, APIError>, site: Site, to merger: inout FeedMerger,
+                       holdingAbove: Date? = nil) {
         switch result {
-        case .success(let page): merger.ingest(page, from: site)
+        case .success(let page): merger.ingest(page, from: site, holdingAbove: holdingAbove)
         case .failure(let error): merger.fail(site, message: error.userMessage)
         }
     }

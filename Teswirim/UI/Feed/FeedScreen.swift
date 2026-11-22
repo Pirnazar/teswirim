@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Shared screen for "Pikirler" (short posts) and "Makalalar" (articles).
-/// Navigation path and scroll anchor live in the tab's `TabRouter`, so switching tabs keeps both.
+/// The navigation path lives in the tab's `TabRouter`; the list itself stays alive inside the `TabView`,
+/// so switching tabs or coming back from a post keeps the scroll position without re-anchoring.
 struct FeedScreen: View {
     @Environment(AppModel.self) private var model
     let store: FeedStore
@@ -10,7 +11,7 @@ struct FeedScreen: View {
     var body: some View {
         @Bindable var router = model.router(tab)
         NavigationStack(path: $router.path) {
-            FeedList(store: store, anchor: $router.scrollAnchor)
+            FeedList(store: store) { route in router.path.append(route) }
                 .navigationTitle(tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -38,50 +39,96 @@ struct RouteView: View {
     }
 }
 
+/// The feed list. Built on `List` (a collection view with real cell sizing) instead of a lazy stack, whose
+/// estimated row heights were corrected while scrolling back up and made the list jump at the top.
+/// The filter bar sits above the list rather than as a pinned header, and the list never re-anchors
+/// itself: rows on screen only change by appending at the end. Late rows from Makalam's ranked feed
+/// wait behind the "N more" pill, which scrolls to the top and merges them in.
 struct FeedList: View {
-    @Environment(AppModel.self) private var model
     let store: FeedStore
-    @Binding var anchor: ItemKey?
+    let open: (Route) -> Void
 
     var body: some View {
         @Bindable var store = store
-        ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    ForEach(store.failed, id: \.self) { site in
-                        SourceErrorBanner(site: site, message: store.failureMessage(site)) {
-                            Task { await store.retry(site) }
+        let items = store.visible
+        // Start the next page a few rows before the end, so scrolling rarely meets the spinner.
+        let prefetch = Set(items.suffix(6).map(\.key))
+        VStack(spacing: 0) {
+            FilterBar(filter: $store.filter)
+            Hairline()
+            ScrollViewReader { proxy in
+                ZStack(alignment: .top) {
+                    List {
+                        ForEach(store.failed, id: \.self) { site in
+                            SourceErrorBanner(site: site, message: store.failureMessage(site)) {
+                                Task { await store.retry(site) }
+                            }
+                            .feedRow()
                         }
-                    }
-                    ForEach(store.visible) { item in
-                        NavigationLink(value: item.kind == .article ? Route.article(item) : Route.post(item)) {
-                            Group {
-                                if item.kind == .article { ArticleRow(item: item) } else { PostRow(item: item) }
+                        ForEach(items) { item in
+                            Button {
+                                open(item.kind == .article ? .article(item) : .post(item))
+                            } label: {
+                                VStack(spacing: 0) {
+                                    if item.kind == .article { ArticleRow(item: item) } else { PostRow(item: item) }
+                                    Hairline()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                // Canonical public web link of the source site.
+                                ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                            }
+                            .feedRow()
+                            .onAppear {
+                                if prefetch.contains(item.key) { Task { await store.loadMore() } }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            // Canonical public web link of the source site.
-                            ShareLink(item: item.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
-                        }
-                        .id(item.key)
-                        .onAppear {
-                            if item.key == store.visible.last?.key { Task { await store.loadMore() } }
-                        }
-                        Hairline()
+                        footer
+                            .frame(maxWidth: .infinity)
+                            .feedRow()
                     }
-                    footer
-                } header: {
-                    FilterBar(filter: $store.filter)
-                    Hairline()
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 0)
+                    .refreshable { await store.refresh() }
+
+                    topNotice(proxy)
                 }
             }
-            .scrollTargetLayout()
         }
-        .scrollPosition(id: $anchor, anchor: .top)
         .background(Theme.bg)
-        .refreshable { await store.refresh() }
         .task { await store.start() }
+    }
+
+    @ViewBuilder
+    private func topNotice(_ proxy: ScrollViewProxy) -> some View {
+        if store.heldCount > 0 {
+            Button {
+                store.revealHeld()
+                if let first = store.visible.first?.key {
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(first, anchor: .top) }
+                }
+            } label: {
+                Label(L10n.f("feed.heldPill", store.heldCount), systemImage: "arrow.up")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .buttonStyle(PillButtonStyle(kind: .primary))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+            .padding(.top, 10)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        } else if store.showingSnapshot {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L10n.t("feed.updating")).font(.system(size: 13))
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Theme.surface, in: Capsule())
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder
@@ -98,6 +145,15 @@ struct FeedList: View {
         } else {
             Text(L10n.t("feed.end")).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(24)
         }
+    }
+}
+
+extension View {
+    /// Edge-to-edge list row in the site's style: no insets, no system separator, page background.
+    func feedRow() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.bg)
     }
 }
 
@@ -167,11 +223,8 @@ struct ArticleRow: View {
                 }
                 Spacer(minLength: 0)
                 if let cover = item.coverURL {
-                    AsyncImage(url: cover) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else { Theme.surface }
-                    }
+                    RemoteImage(url: cover, points: 88)
                     .frame(width: 88, height: 88)
-                    .background(Theme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
@@ -215,25 +268,41 @@ struct CompactLabelStyle: LabelStyle {
     }
 }
 
+/// Up to four images in a fixed-height grid (plain stacks, not a lazy grid nested in a lazy list:
+/// every row has its final height before the image bytes arrive).
 struct ImageGrid: View {
     let images: [MediaImage]
 
     var body: some View {
         let shown = Array(images.prefix(4))
-        let columns = shown.count == 1 ? 1 : 2
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
-            ForEach(shown, id: \.url) { image in
-                AsyncImage(url: image.url) { phase in
-                    if let img = phase.image { img.resizable().scaledToFill() } else { Theme.surface }
+        let height: CGFloat = shown.count == 1 ? 220 : (shown.count == 2 ? 160 : 130)
+        Group {
+            switch shown.count {
+            case 1:
+                tile(shown[0], height: height)
+            case 2:
+                HStack(spacing: 4) { tile(shown[0], height: height); tile(shown[1], height: height) }
+            case 3:
+                HStack(spacing: 4) {
+                    tile(shown[0], height: height * 2 + 4)
+                    VStack(spacing: 4) { tile(shown[1], height: height); tile(shown[2], height: height) }
                 }
-                .frame(height: shown.count == 1 ? 220 : 130)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .accessibilityLabel(image.alt ?? L10n.t("a11y.image"))
+            default:
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) { tile(shown[0], height: height); tile(shown[1], height: height) }
+                    HStack(spacing: 4) { tile(shown[2], height: height); tile(shown[3], height: height) }
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
         .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+    }
+
+    private func tile(_ image: MediaImage, height: CGFloat) -> some View {
+        RemoteImage(url: image.url, points: images.count == 1 ? 400 : 220)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .accessibilityLabel(image.alt ?? L10n.t("a11y.image"))
     }
 }
 

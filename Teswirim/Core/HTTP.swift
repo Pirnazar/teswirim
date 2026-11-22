@@ -66,7 +66,7 @@ public final class SiteHTTP: @unchecked Sendable {
     public let cookies: HTTPCookieStorage
     private let userAgent: String
 
-    public init(userAgent: String = "Teswirim/1.0 (iOS)", timeout: TimeInterval = 30) {
+    public init(userAgent: String = "Teswirim/1.0 (iOS)", timeout: TimeInterval = 20) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.httpShouldSetCookies = true

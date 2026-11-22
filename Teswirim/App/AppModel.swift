@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 
 /// DEBUG-only switch that enables Makalam write routes reconstructed from its web client.
@@ -17,11 +18,11 @@ enum Route: Hashable {
     case conversation(Conversation)
 }
 
-/// Per-tab navigation and scroll state, owned by the app model so it survives tab switches.
+/// Per-tab navigation state, owned by the app model so it survives tab switches. (Scroll position is kept
+/// by the tab's list itself, which `TabView` keeps alive.)
 @Observable
 final class TabRouter {
     var path: [Route] = []
-    var scrollAnchor: ItemKey?
 }
 
 @MainActor
@@ -34,6 +35,7 @@ final class AppModel {
     let makalalar: FeedStore
     let compose: ComposeModel
     let chats: ChatsStore
+    let notifications: NotificationService
 
     var selectedTab: AppTab = .pikirler
     var routers: [AppTab: TabRouter] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, TabRouter()) })
@@ -52,10 +54,13 @@ final class AppModel {
     init() {
         let clients = ClientFactory.make(store: KeychainStore(), allowUnverifiedWrites: AppModel.allowUnverifiedMakalam)
         self.clients = clients
-        pikirler = FeedStore(kind: .pikir, clients: clients)
-        makalalar = FeedStore(kind: .article, clients: clients)
-        let drafts = DraftStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Drafts", isDirectory: true))
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let snapshots = FeedSnapshotStore(directory: support.appendingPathComponent("Feeds", isDirectory: true))
+        pikirler = FeedStore(kind: .pikir, clients: clients, snapshots: snapshots)
+        makalalar = FeedStore(kind: .article, clients: clients, snapshots: snapshots)
+        notifications = NotificationService(clients: clients,
+                                            state: ActivityStateStore(directory: support.appendingPathComponent("Activity", isDirectory: true)))
+        let drafts = DraftStore(directory: support.appendingPathComponent("Drafts", isDirectory: true))
         compose = ComposeModel(clients: clients, drafts: drafts)
         chats = ChatsStore(clients: clients)
     }
@@ -75,12 +80,33 @@ final class AppModel {
         let account = try await client.signIn(identifier: identifier, password: password)
         accounts[site] = account
         await chats.reload(site, signedIn: true)
+        await notifications.check()
     }
 
     func signOut(_ site: Site) async {
         await clients[site]?.signOut()
         accounts[site] = nil
         chats.clear(site)
+        notifications.forget(site)
+    }
+
+    /// App went to the background: keep the top of both feeds for an instant next launch.
+    func saveForNextLaunch() {
+        pikirler.saveSnapshot()
+        makalalar.saveSnapshot()
+    }
+
+    /// Notification tapped: open the place it is about.
+    func open(_ target: LocalAlert.Target) {
+        switch target {
+        case .chats(let site):
+            chats.filter = site == .makalam ? .makalam : .teswirler
+            selectedTab = .hatlar
+        case .site:
+            selectedTab = .pikirler
+        case .web(let url):
+            UIApplication.shared.open(url)
+        }
     }
 
     /// Opens a just-published post in the compose tab and adds it to the Pikirler feed.

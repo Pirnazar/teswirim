@@ -28,6 +28,13 @@ public protocol SiteClient: AnyObject, Sendable {
     func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage
     func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
     func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async
+
+    // Notifications (read-only; used for local alerts, the sites offer no push for native apps)
+    func activity() async throws -> ActivitySummary
+}
+
+public extension SiteClient {
+    func activity() async throws -> ActivitySummary { throw APIError.notSupported("notif.unsupported") }
 }
 
 public enum ClientFactory {

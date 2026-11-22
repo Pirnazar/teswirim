@@ -3,13 +3,35 @@ import SwiftUI
 @main
 struct TeswirimApp: App {
     @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
                 .tint(Theme.accent)
-                .task { await model.restoreSessions() }
+                .task {
+                    model.notifications.onOpen = { [model] target in model.open(target) }
+                    await model.restoreSessions()
+                }
+                // While the app is open, check both accounts for new notifications every minute.
+                .task(id: scenePhase == .active) {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        await model.notifications.check()
+                        try? await Task.sleep(nanoseconds: UInt64(NotificationService.foregroundInterval * 1_000_000_000))
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background {
+                        model.saveForNextLaunch()
+                        model.notifications.scheduleBackgroundCheck()
+                    }
+                }
+        }
+        // iOS grants these slots at its own discretion (README → "Уведомления").
+        .backgroundTask(.appRefresh(NotificationService.refreshTaskID)) {
+            await model.notifications.backgroundCheck()
         }
     }
 }

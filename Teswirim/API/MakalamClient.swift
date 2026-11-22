@@ -63,6 +63,30 @@ public actor MakalamClient: SiteClient {
     /// The only anonymous listing is the ranked `for_you` feed; articles are posts with an attached
     /// `article` object and are split into the article stream here.
     private func feedPage(cursor: String?, kind: ContentKind) async throws -> SourcePage {
+        Self.page(from: try await rawFeed(cursor: cursor), kind: kind)
+    }
+
+    /// Pikirler and Makalalar both page the same `for_you` stream, so a raw page is fetched once and
+    /// shared for a short while (concurrent callers wait for the same request).
+    private var feedCache: [String: (fetchedAt: Date, task: Task<JSONValue, Error>)] = [:]
+    /// Later pages are immutable for a cursor; the first page is kept briefly so pull to refresh stays fresh.
+    static func feedCacheLifetime(firstPage: Bool) -> TimeInterval { firstPage ? 15 : 120 }
+
+    private func rawFeed(cursor: String?) async throws -> JSONValue {
+        let key = cursor ?? ""
+        let now = Date()
+        feedCache = feedCache.filter {
+            now.timeIntervalSince($0.value.fetchedAt) < Self.feedCacheLifetime(firstPage: $0.key.isEmpty)
+        }
+        if let cached = feedCache[key] {
+            do { return try await cached.task.value } catch { feedCache[key] = nil; throw error }
+        }
+        let task = Task { try await self.fetchFeed(cursor: cursor) }
+        feedCache[key] = (now, task)
+        do { return try await task.value } catch { feedCache[key] = nil; throw error }
+    }
+
+    private func fetchFeed(cursor: String?) async throws -> JSONValue {
         let feed: JSONValue
         if let cursor {
             var components = URLComponents(string: Self.base.absoluteString + "/feed/page/")!
@@ -77,7 +101,7 @@ public actor MakalamClient: SiteClient {
             }
             feed = home
         }
-        return Self.page(from: feed, kind: kind)
+        return feed
     }
 
     static func page(from feed: JSONValue, kind: ContentKind) -> SourcePage {
@@ -445,6 +469,25 @@ public actor MakalamClient: SiteClient {
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
         guard let seq = message?.seq else { return }
         _ = try? await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/read", body: .object(["seq": .number(Double(seq))]))
+    }
+
+    // MARK: - Notifications
+
+    /// The root loader of a signed-in page carries `unreadCount` (notifications) and `chatUnread`, the same
+    /// numbers the web header shows. Makalam's own push is Web Push for browsers only (`/notifications/push/`).
+    public func activity() async throws -> ActivitySummary {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let root = try await loader("/")
+        guard let data = TurboStream.routeData(root, route: "root"), data["user"]?.object != nil else {
+            throw APIError.signInRequired
+        }
+        return Self.activity(fromRoot: data)
+    }
+
+    static func activity(fromRoot data: JSONValue) -> ActivitySummary {
+        let chats = data["chatUnread"]
+        return ActivitySummary(site: .makalam, unreadNotifications: data["unreadCount"]?.int,
+                               unreadChats: chats?.int ?? chats?.first("count", "unread", "total", "conversations")?.int)
     }
 
     // MARK: - Transport
