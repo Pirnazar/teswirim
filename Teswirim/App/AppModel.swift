@@ -39,6 +39,8 @@ final class AppModel {
     let notifications: NotificationService
     /// The notifications page (list of both sites); `notifications` posts the local alerts.
     let notificationList: NotificationsStore
+    /// Likes, reposts, bookmarks, votes, edits, deletions and follows, shared by all screens.
+    let postActions: PostActions
 
     var selectedTab: AppTab = .pikirler
     var routers: [AppTab: TabRouter] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, TabRouter()) })
@@ -68,6 +70,9 @@ final class AppModel {
         compose = ComposeModel(clients: clients, drafts: drafts)
         chats = ChatsStore(clients: clients)
         notificationList = NotificationsStore(clients: clients)
+        postActions = PostActions(clients: clients)
+        postActions.accounts = { [unowned self] in self.accounts }
+        postActions.signInSite = { [unowned self] site in self.loginSite = site }
     }
 
     func router(_ tab: AppTab) -> TabRouter { routers[tab]! }

@@ -54,6 +54,17 @@ public actor MakalamClient: SiteClient {
         caps.chatDelete = true          // DELETE …/messages/{seq}
         caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"] // POST …/messages/{seq}/reactions {emoji, on}
         caps.chatTyping = true          // Centrifugo channel typing:{id}
+        // /posts/action intents of the site: like, repost, vote, edit, delete; /accounts/follow/; search and tags.
+        // Makalam has no bookmarks.
+        caps.likes = true
+        caps.reposts = true
+        caps.pollVoting = true
+        caps.editPosts = true
+        caps.deletePosts = true
+        caps.follow = true
+        caps.search = true
+        caps.chatRequests = true        // folder=requests, POST …/accept | …/decline
+        caps.chatPeopleSearch = true    // GET /chat-api/people?q
         self.capabilities = caps
         let stored = vault.load() ?? StoredSession()
         self.session = stored
@@ -272,6 +283,11 @@ public actor MakalamClient: SiteClient {
             webURL: url, detailRef: path, isReply: !(post["parent"]?.isNull ?? true))
         item.quote = quote(post["quote"])
         item.poll = poll(post["poll"])
+        item.likedByMe = post["is_liked"]?.bool
+        item.repostedByMe = post["is_reposted"]?.bool
+        item.repostCount = post["repost_count"]?.int
+        item.canEdit = post["can_edit"]?.bool
+        item.canDelete = post["can_delete"]?.bool
         if post["link_card_off"]?.bool != true { item.link = link(post["link_preview"]) }
         item.match = match(post["match"])
         return item
@@ -742,6 +758,174 @@ public actor MakalamClient: SiteClient {
         _ = try? await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/read", body: .object(["seq": .number(Double(seq))]))
     }
 
+    // MARK: - Post and profile actions
+
+    /// `POST /posts/action {intent, …}` like the site's `h(intent, payload)`; the answer is `{…}` of the post.
+    private func postAction(_ intent: String, _ fields: [String: JSONValue]) async throws -> JSONValue {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var body = fields
+        body["intent"] = .string(intent)
+        var r = URLRequest.json("POST", Self.base.appendingPathComponent("posts/action"), body: .object(body))
+        addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/")
+        let result = try await http.send(r)
+        switch result.status {
+        case 200, 201, 204: return (try? JSONValue(data: result.data)) ?? .null
+        case 401: throw APIError.signInRequired
+        case 403 where Self.chatErrorCode(result.data) == nil: throw APIError.signInRequired
+        default: throw APIError.http(status: result.status, message: Self.detail(result.data))
+        }
+    }
+
+    private static func postID(_ item: FeedItem) -> JSONValue {
+        Int(item.key.id).map { .number(Double($0)) } ?? .string(item.key.id)
+    }
+
+    /// `intent: like {id, value}` → `{is_liked, like_count}`.
+    public func setLike(_ item: FeedItem, on: Bool) async throws -> PostState? {
+        let body = try await postAction("like", ["id": Self.postID(item), "value": .bool(on)])
+        return PostState(liked: body["is_liked"]?.bool ?? on, likeCount: body["like_count"]?.int)
+    }
+
+    /// `intent: repost {id, value}` → `{is_reposted, repost_count}`.
+    public func setRepost(_ item: FeedItem, on: Bool) async throws -> PostState? {
+        let body = try await postAction("repost", ["id": Self.postID(item), "value": .bool(on)])
+        return PostState(reposted: body["is_reposted"]?.bool ?? on, repostCount: body["repost_count"]?.int)
+    }
+
+    /// `intent: vote {id, option}` → the poll.
+    public func vote(_ item: FeedItem, option: String) async throws -> Poll? {
+        let body = try await postAction("vote", ["id": Self.postID(item), "option": Int(option).map { .number(Double($0)) } ?? .string(option)])
+        return Self.poll(body["poll"] ?? body)
+    }
+
+    /// `intent: delete {id}`.
+    public func deletePost(_ item: FeedItem) async throws {
+        _ = try await postAction("delete", ["id": Self.postID(item)])
+    }
+
+    /// `intent: edit {id, content, image_alts, link_card_off}` (the composer's `zt`); photos stay as they are.
+    public func editPost(_ item: FeedItem, text: String) async throws -> FeedItem? {
+        let body = try await postAction("edit", [
+            "id": Self.postID(item), "content": .string(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "image_alts": .array(item.images.map { .string($0.alt ?? "") }), "link_card_off": .bool(item.link == nil),
+        ])
+        guard var updated = Self.item(body["post"] ?? body) else { return nil }
+        updated.repostedBy = item.repostedBy
+        return updated
+    }
+
+    /// `POST /accounts/follow/` (form: `username`, `follow`, `was`) → `{ok, …}`; private accounts become "requested".
+    public func setFollow(_ profile: Profile, on: Bool) async throws -> FollowState {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var form = MultipartForm()
+        form.field("username", profile.username)
+        form.field("follow", on ? "true" : "false")
+        form.field("was", (profile.followState ?? .none).rawValue)
+        let (type, body) = form.finish()
+        var r = URLRequest(url: Self.base.appendingPathComponent("accounts/follow/"))
+        r.httpMethod = "POST"
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/@\(profile.username)/")
+        r.httpBody = body
+        let result = try await http.send(r)
+        if result.status == 401 { throw APIError.signInRequired }
+        let json = (try? JSONValue(data: result.data)) ?? .null
+        guard (200..<300).contains(result.status), json["ok"]?.bool != false else {
+            throw APIError.http(status: result.status, message: Self.detail(result.data))
+        }
+        if let state = (json["state"] ?? json["follow_state"])?.text, let known = FollowState(rawValue: state) { return known }
+        return on ? (profile.isPrivate ? .requested : .following) : .none
+    }
+
+    // MARK: - Search and tags
+
+    /// First page from the `/search/` loader (`results.page`), next pages from
+    /// `/social/page?source=search&tab&q&cursor` (checked live: page 2 has no overlap).
+    public func search(_ query: String, scope: SearchScope, cursor: String?) async throws -> SearchPage {
+        let page: JSONValue
+        if let cursor {
+            page = try await socialPage(["source": "search", "tab": scope.rawValue, "q": query, "cursor": cursor])
+        } else {
+            let q = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "tab", value: scope.rawValue)]
+            var c = URLComponents(); c.queryItems = q
+            let root = try await loader("/search/", query: c.percentEncodedQuery, route: "routes/search")
+            guard let results = TurboStream.routeData(root, route: "routes/search")?["results"] else {
+                throw APIError.decoding("search")
+            }
+            page = results["page"] ?? results
+        }
+        return Self.searchPage(page, scope: scope)
+    }
+
+    static func searchPage(_ page: JSONValue, scope: SearchScope) -> SearchPage {
+        let rows = page.first("results", "items")?.array ?? []
+        let next = page["next"]?.text
+        switch scope {
+        case .people: return SearchPage(people: rows.map { author($0) }, nextCursor: next)
+        case .posts: return SearchPage(items: rows.compactMap { item($0["post"] ?? $0) }, nextCursor: next)
+        case .articles: return SearchPage(items: rows.compactMap(articleItem), nextCursor: next)
+        }
+    }
+
+    /// Article row of search and tag lists: `{id, title, path, author, excerpt, banner, read_time, like_count}`.
+    static func articleItem(_ a: JSONValue) -> FeedItem? {
+        if a["post"] != nil || a["content"] != nil { return item(a["post"] ?? a) }
+        guard let id = a["id"]?.text, let path = a["path"]?.text, let url = absolute(path) else { return nil }
+        return FeedItem(key: ItemKey(site: .makalam, id: id), kind: .article, author: author(a["author"]),
+                        publishedAt: a.first("published_date", "published", "created")?.date ?? Date(timeIntervalSince1970: 1),
+                        text: a["excerpt"]?.string ?? "", title: a["title"]?.text,
+                        coverURL: absolute(a.first("banner", "cover")?.text), likeCount: a["like_count"]?.int,
+                        readMinutes: a.first("read_time", "read_minutes")?.int, webURL: url, detailRef: path)
+    }
+
+    /// `/tags/{slug}/` loader (`screen.list {kind, results, next}`), next pages `/social/page?source=tag&tag&tab&cursor`.
+    public func tagPage(_ tag: String, cursor: String?) async throws -> SourcePage {
+        // The site links `/tags/{text after #}/` as written; it is not lower-cased here.
+        let slug = String(tag.drop { $0 == "#" }).trimmingCharacters(in: CharacterSet(charactersIn: ".,!?:;"))
+        let list: JSONValue
+        if let cursor {
+            list = try await socialPage(["source": "tag", "tag": slug, "tab": "latest", "cursor": cursor])
+        } else {
+            let root: JSONValue
+            do {
+                root = try await loader("/tags/\(slug.urlPathEscaped)/", query: "tab=latest", route: "routes/tag")
+            } catch APIError.http(status: 404, _) {
+                // No such tag on Makalam (it may exist only on Teswirler): an empty list, not an error.
+                return SourcePage(items: [], nextCursor: nil, hasMore: false)
+            }
+            guard let screen = TurboStream.routeData(root, route: "routes/tag")?["screen"] else { throw APIError.decoding("tag") }
+            list = screen["list"] ?? screen
+        }
+        let rows = list.first("results", "items")?.array ?? []
+        let items = rows.compactMap { row -> FeedItem? in
+            if row["post"] != nil { return Self.item(entry: row) }
+            return row["title"] != nil && row["content"] == nil ? Self.articleItem(row) : Self.item(row)
+        }
+        let next = list["next"]?.text
+        return SourcePage(items: items, nextCursor: next, hasMore: next != nil, oldestDate: items.map(\.publishedAt).min())
+    }
+
+    private func socialPage(_ params: [String: String]) async throws -> JSONValue {
+        var c = URLComponents(string: Self.base.absoluteString + "/social/page")!
+        c.queryItems = params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let json = try Self.json(try await http.send(.get(c.url!)))
+        return json["page"] ?? json
+    }
+
+    // MARK: - Chat requests and people
+
+    /// `POST /chat-api/conversations/{id}/accept` or `/decline` (requests folder).
+    public func answerRequest(_ conversation: ConversationKey, accept: Bool) async throws {
+        _ = try await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/\(accept ? "accept" : "decline")")
+    }
+
+    /// `GET /chat-api/people?q` → `{results}` (the chat's "new message" search).
+    public func chatPeople(_ query: String) async throws -> [Author] {
+        let json = try await chatRequest("GET", "/people", query: [.init(name: "q", value: query)])
+        return json.listItems.map { Self.author($0) }
+    }
+
     // MARK: - Profiles
 
     /// `GET /@{username}/_.data` (route `routes/profile-or-article`): `profile`, `privacy` and the first page
@@ -770,6 +954,8 @@ public actor MakalamClient: SiteClient {
             canMessage: privacy?["can_message"]?.bool ?? p["can_message"]?.bool ?? false,
             tabs: [.posts, .replies, .reposts], webURL: absolute("/@\(username)/") ?? base,
             firstPage: canView ? data["posts"].map { page(from: $0, kind: nil) } : nil)
+            .with(follow: FollowState(rawValue: (privacy?["follow_state"] ?? p["follow_state"])?.text ?? "")
+                  ?? p["is_following"]?.bool.map { $0 ? .following : FollowState.none })
     }
 
     public func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage {

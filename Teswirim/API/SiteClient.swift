@@ -38,6 +38,23 @@ public protocol SiteClient: AnyObject, Sendable {
     // Notifications (read-only; used for local alerts, the sites offer no push for native apps)
     func activity() async throws -> ActivitySummary
 
+    // Actions on posts and profiles (signed in)
+    func setLike(_ item: FeedItem, on: Bool) async throws -> PostState?
+    func setRepost(_ item: FeedItem, on: Bool) async throws -> PostState?
+    func setSaved(_ item: FeedItem, on: Bool) async throws -> PostState?
+    func vote(_ item: FeedItem, option: String) async throws -> Poll?
+    func deletePost(_ item: FeedItem) async throws
+    func editPost(_ item: FeedItem, text: String) async throws -> FeedItem?
+    func setFollow(_ profile: Profile, on: Bool) async throws -> FollowState
+
+    // Search and tags (public)
+    func search(_ query: String, scope: SearchScope, cursor: String?) async throws -> SearchPage
+    func tagPage(_ tag: String, cursor: String?) async throws -> SourcePage
+
+    // Chat: requests and people search (signed in)
+    func answerRequest(_ conversation: ConversationKey, accept: Bool) async throws
+    func chatPeople(_ query: String) async throws -> [Author]
+
     // Notification list (signed in)
     func notificationPage(cursor: String?) async throws -> NotificationPage
     func markNotificationRead(_ notification: SiteNotification) async
@@ -61,6 +78,19 @@ public protocol SiteClient: AnyObject, Sendable {
 public extension SiteClient {
     func activity() async throws -> ActivitySummary { throw APIError.notSupported("notif.unsupported") }
     func notificationPage(cursor: String?) async throws -> NotificationPage { throw APIError.notSupported("notif.unsupported") }
+    func setLike(_ item: FeedItem, on: Bool) async throws -> PostState? { throw APIError.notSupported("action.unsupported") }
+    func setRepost(_ item: FeedItem, on: Bool) async throws -> PostState? { throw APIError.notSupported("action.unsupported") }
+    func setSaved(_ item: FeedItem, on: Bool) async throws -> PostState? { throw APIError.notSupported("action.unsupported") }
+    func vote(_ item: FeedItem, option: String) async throws -> Poll? { throw APIError.notSupported("action.unsupported") }
+    func deletePost(_ item: FeedItem) async throws { throw APIError.notSupported("action.unsupported") }
+    func editPost(_ item: FeedItem, text: String) async throws -> FeedItem? { throw APIError.notSupported("action.unsupported") }
+    func setFollow(_ profile: Profile, on: Bool) async throws -> FollowState { throw APIError.notSupported("action.unsupported") }
+    func search(_ query: String, scope: SearchScope, cursor: String?) async throws -> SearchPage {
+        throw APIError.notSupported("action.unsupported")
+    }
+    func tagPage(_ tag: String, cursor: String?) async throws -> SourcePage { throw APIError.notSupported("action.unsupported") }
+    func answerRequest(_ conversation: ConversationKey, accept: Bool) async throws { throw APIError.notSupported("action.unsupported") }
+    func chatPeople(_ query: String) async throws -> [Author] { throw APIError.notSupported("action.unsupported") }
     func markNotificationRead(_ notification: SiteNotification) async {}
     func markAllNotificationsRead(upTo latest: SiteNotification?) async {}
     func profile(username: String) async throws -> Profile { throw APIError.notSupported("profile.unsupported") }

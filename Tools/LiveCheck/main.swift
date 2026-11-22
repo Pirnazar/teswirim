@@ -149,6 +149,37 @@ func main() async {
         if !checked { print("INFO \(site): no reply with answers among the first posts") }
     }
 
+    // 2e. Search (three scopes, two pages) and tag pages, both sites
+    for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
+        for scope in SearchScope.allCases {
+            do {
+                let p1 = try await client.search("salam", scope: scope, cursor: nil)
+                var detail = "\(p1.people.count) people, \(p1.items.count) items, next=\(p1.nextCursor != nil)"
+                var ok = p1.items.allSatisfy { $0.key.site == site } && !(p1.people.isEmpty && p1.items.isEmpty)
+                if let next = p1.nextCursor {
+                    let p2 = try await client.search("salam", scope: scope, cursor: next)
+                    let overlap = scope == .people
+                        ? Set(p1.people.map(\.username)).intersection(p2.people.map(\.username)).count
+                        : Set(p1.items.map(\.key)).intersection(p2.items.map(\.key)).count
+                    detail += ", page 2 overlap \(overlap)"
+                    ok = ok && overlap == 0
+                }
+                check("\(site) search \(scope.rawValue)", ok, detail)
+            } catch { check("\(site) search \(scope.rawValue)", false, "\(error)") }
+        }
+        let tag = feed.visible.lazy.compactMap { item in
+            item.text.split(separator: " ").first { $0.hasPrefix("#") && $0.count > 2 }.map(String.init)
+        }.first ?? "#futbol"
+        do {
+            let page = try await client.tagPage(tag, cursor: nil)
+            check("\(site) tag page", page.items.allSatisfy { $0.key.site == site }, "\(tag): \(page.items.count) items")
+        } catch { check("\(site) tag page", false, "\(tag): \(error)") }
+    }
+    if let item = feed.visible.first(where: { $0.key.site == .makalam }) {
+        do { _ = try await makalam.setLike(item, on: true); check("makalam like needs session", false) }
+        catch { check("makalam like needs session", (error as? APIError) == .signInRequired) }
+    }
+
     // 2d. Time to open a post, an article and a profile (what the reader waits for after a tap)
     func timed<T>(_ label: String, _ work: () async throws -> T) async -> T? {
         let start = Date()

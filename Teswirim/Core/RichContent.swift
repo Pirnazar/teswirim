@@ -132,6 +132,8 @@ public struct Profile: Hashable, Sendable {
     public var conversationID: String?
     /// The site allows starting a conversation (Makalam `privacy.can_message`).
     public var canMessage: Bool
+    /// Whether I follow this user (nil when signed out or unknown).
+    public var followState: FollowState?
     public var tabs: [ProfileTab]
     public var webURL: URL
     /// First page of the default tab when the profile request already carries it (Makalam).

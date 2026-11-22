@@ -171,14 +171,30 @@ struct QuoteCard: View {
     }
 }
 
-/// Poll results as bars (read-only: voting is a write route that has not been verified).
+/// The post's poll from the shared post state; options are buttons until I have voted (signed in, poll open).
+struct VotablePoll: View {
+    @Environment(AppModel.self) private var model
+    let item: FeedItem
+
+    var body: some View {
+        let actions = model.postActions
+        if let poll = actions.poll(item) {
+            let open = !(poll.isEnded || (poll.endsAt.map { $0 < Date() } ?? false))
+            let canVote = actions.caps(item.key.site)?.pollVoting == true && open && poll.myChoice == nil
+            PollView(poll: poll, vote: canVote ? { option in Task { await actions.vote(item, option: option) } } : nil)
+        }
+    }
+}
+
+/// Poll as bars; with `vote`, options are buttons (results appear after voting, as on the sites).
 struct PollView: View {
     let poll: Poll
+    var vote: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(poll.options, id: \.id) { option in
-                let showResults = poll.resultsVisible && option.percent != nil
+                let showResults = vote == nil && poll.resultsVisible && option.percent != nil
                 ZStack(alignment: .leading) {
                     GeometryReader { geo in
                         RoundedRectangle(cornerRadius: 6)
@@ -200,11 +216,15 @@ struct PollView: View {
                     .padding(.horizontal, 10)
                 }
                 .frame(height: 32)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(vote == nil ? Theme.border : Theme.accent, lineWidth: 1))
+                .contentShape(Rectangle())
+                .onTapGesture { vote?(option.id) }
+                .accessibilityAddTraits(vote == nil ? [] : .isButton)
             }
-            Text(footer).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(vote == nil ? footer : L10n.t("poll.tapToVote") + (footer.isEmpty ? "" : " · " + footer))
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: vote == nil ? .combine : .contain)
     }
 
     private var footer: String {
@@ -296,7 +316,7 @@ struct PostAttachments: View {
 
     var body: some View {
         if !item.images.isEmpty { ImageGrid(images: item.images).padding(.top, 6) }
-        if let poll = item.poll { PollView(poll: poll).padding(.top, 6) }
+        if item.poll != nil { VotablePoll(item: item).padding(.top, 6) }
         if let match = item.match { MatchCardView(match: match).padding(.top, 6) }
         if let link = item.link, item.images.isEmpty { LinkCardView(link: link).padding(.top, 6) }
         if let quote = item.quote { QuoteCard(quote: quote).padding(.top, 6) }
