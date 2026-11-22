@@ -105,3 +105,61 @@ final class ActivityTests: XCTestCase {
         XCTAssertTrue(summary.recent.isEmpty)
     }
 }
+
+/// The notifications page: both sites' items, categories and targets.
+final class NotificationListTests: XCTestCase {
+    /// Fields of the site's inbox (`routes/notifications`): `actors`, `actor_count`, `target{kind, path, …}`,
+    /// `latest_at`, `read_at`; follows lead to the actor, announcements to their `url`.
+    func testMakalamInboxPage() throws {
+        let page = try JSONValue(data: Data(#"""
+        {"results": [
+          {"id": 11, "type": "new_like", "actors": [{"username": "ata", "name": "Ata", "avatar": "/cdn/a.webp"}, {"username": "mer"}],
+           "actor_count": 3, "target": {"kind": "post", "path": "/@me/post/42", "content": "Salam dünýä", "status": "published"},
+           "latest_at": "2026-11-22T10:00:00+05:00", "read_at": null},
+          {"id": 12, "type": "new_follower", "actors": [{"username": "begli", "name": "Begli"}], "actor_count": 1,
+           "target": null, "latest_at": "2026-11-22T09:00:00+05:00", "read_at": "2026-11-22T09:30:00+05:00"},
+          {"id": 3, "type": "announcement", "actors": [], "target": {"kind": "broadcast", "title": "Täzelik", "url": "https://makalam.com/news/"},
+           "latest_at": "2026-11-21T09:00:00+05:00", "read_at": null}
+        ], "next": "c2"}
+        """#.utf8))
+        let result = MakalamClient.notificationPage(page)
+        XCTAssertEqual(result.nextCursor, "c2")
+        XCTAssertEqual(result.items.map(\.id), ["n11", "n12", "b3"], "announcements and notifications cannot collide")
+        let like = result.items[0]
+        XCTAssertEqual(like.category, .like)
+        XCTAssertEqual(like.actor, "Ata")
+        XCTAssertEqual(like.actorCount, 3)
+        XCTAssertEqual(like.actorAvatarURL?.absoluteString, "https://makalam.com/cdn/a.webp")
+        XCTAssertEqual(like.webURL?.absoluteString, "https://makalam.com/@me/post/42")
+        XCTAssertEqual(like.text, "Salam dünýä")
+        XCTAssertFalse(like.isRead)
+        XCTAssertEqual(result.items[1].category, .follow)
+        XCTAssertEqual(result.items[1].webURL?.absoluteString, "https://makalam.com/@begli/")
+        XCTAssertTrue(result.items[1].isRead)
+        XCTAssertEqual(result.items[2].category, .announcement)
+        XCTAssertEqual(result.items[2].text, "Täzelik")
+    }
+
+    func testTeswirlerItemsCarryActorAndConversation() throws {
+        let json = try JSONValue(data: Data(#"""
+        {"id": "m", "type": "NEW_MESSAGE", "conversationId": 5, "actor": {"id": 1, "username": "aman", "name": "Aman", "avatar": "https://x.test/a.jpg"},
+         "createdAt": "2026-11-22T06:00:00Z", "isRead": false}
+        """#.utf8))
+        let n = try XCTUnwrap(TeswirlerClient.notification(json))
+        XCTAssertEqual(n.actorUsername, "aman")
+        XCTAssertEqual(n.actorAvatarURL?.absoluteString, "https://x.test/a.jpg")
+        XCTAssertEqual(n.conversationID, "5")
+        XCTAssertEqual(n.category, .message)
+    }
+
+    func testCategoriesAcrossSites() {
+        XCTAssertEqual(NotificationCategory("LIKE"), NotificationCategory("new_like"))
+        XCTAssertEqual(NotificationCategory("ANSWER"), .reply)
+        XCTAssertEqual(NotificationCategory("new_reply"), .reply)
+        XCTAssertEqual(NotificationCategory("FOLLOW"), .follow)
+        XCTAssertEqual(NotificationCategory("follow_request"), .follow)
+        XCTAssertEqual(NotificationCategory("new_repost"), .repost)
+        XCTAssertEqual(NotificationCategory("DONATION_RECEIVED"), .payment)
+        XCTAssertEqual(NotificationCategory("something_new"), .other)
+    }
+}

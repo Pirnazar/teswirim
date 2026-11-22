@@ -188,7 +188,7 @@ public actor MakalamClient: SiteClient {
         let last = j?["last_name"]?.text ?? ""
         let composed = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
         return Author(id: j?["id"]?.text, username: j?["username"]?.text ?? "?",
-                      name: j?["name"]?.text ?? composed, avatarURL: j?["avatar"]?.url)
+                      name: j?["name"]?.text ?? composed, avatarURL: absolute(j?["avatar"]?.text))
     }
 
     /// `images: [{url, width, height, alt, small: {url, width}}]`; `small` is used for feed tiles.
@@ -768,13 +768,94 @@ public actor MakalamClient: SiteClient {
 
     /// The root loader of a signed-in page carries `unreadCount` (notifications) and `chatUnread`, the same
     /// numbers the web header shows. Makalam's own push is Web Push for browsers only (`/notifications/push/`).
+    /// Counters from the root loader and, in parallel, the newest notifications, so alerts can say what happened.
     public func activity() async throws -> ActivitySummary {
         guard session.account != nil else { throw APIError.signInRequired }
-        let root = try await loader("/")
-        guard let data = TurboStream.routeData(root, route: "root"), data["user"]?.object != nil else {
+        async let rootData = loader("/")
+        async let firstPage = try? notificationPage(cursor: nil)
+        guard let data = TurboStream.routeData(try await rootData, route: "root"), data["user"]?.object != nil else {
             throw APIError.signInRequired
         }
-        return Self.activity(fromRoot: data)
+        var summary = Self.activity(fromRoot: data)
+        summary.recent = await firstPage?.items ?? []
+        return summary
+    }
+
+    // MARK: - Notification list (`routes/notifications`)
+
+    /// First page from the `/notifications/` loader (`inbox: {filter, page: {results, next}}`), next pages from
+    /// `/notifications/page/?filter=all&cursor` — the calls of the site's notifications page.
+    public func notificationPage(cursor: String?) async throws -> NotificationPage {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let page: JSONValue
+        if let cursor {
+            var components = URLComponents(string: Self.base.absoluteString + "/notifications/page/")!
+            components.queryItems = [.init(name: "filter", value: "all"), .init(name: "cursor", value: cursor)]
+            let json = try Self.json(try await http.send(.get(components.url!)))
+            page = json["page"] ?? json["inbox"]?["page"] ?? json
+        } else {
+            let root = try await loader("/notifications/", route: "routes/notifications")
+            guard let inbox = TurboStream.routeData(root, route: "routes/notifications")?["inbox"] else {
+                throw APIError.decoding("notifications")
+            }
+            page = inbox["page"] ?? inbox
+        }
+        return Self.notificationPage(page)
+    }
+
+    static func notificationPage(_ page: JSONValue) -> NotificationPage {
+        let rows = page.first("results", "items")?.array ?? []
+        return NotificationPage(items: rows.compactMap(notification), nextCursor: page["next"]?.text)
+    }
+
+    /// Fields read by the site's inbox: `id`, `type`, `actors[{username, name, avatar}]`, `actor_count`,
+    /// `target{kind, path, title, content, url}`, `latest_at`, `read_at`.
+    static func notification(_ n: JSONValue) -> SiteNotification? {
+        guard let rawID = n["id"]?.text, let type = n["type"]?.text else { return nil }
+        let actors = (n["actors"]?.array ?? []).map { author($0) }
+        let target = n["target"]
+        let kind = target?["kind"]?.text
+        let category = NotificationCategory(type)
+        let url: URL?
+        if kind == "broadcast" {
+            url = target?["url"]?.url ?? absolute(target?["url"]?.text)
+        } else if category == .follow, let actor = actors.first {
+            url = absolute("/@\(actor.username)/")
+        } else {
+            url = absolute(target?["path"]?.text)
+        }
+        let text = kind == "article" || kind == "broadcast" ? target?["title"]?.text
+            : (target?["content"]?.string ?? target?["text"]?.string ?? target?["title"]?.text)
+        return SiteNotification(
+            site: .makalam, id: (type == "announcement" ? "b" : "n") + rawID, type: type,
+            actor: actors.first?.displayName, actorCount: max(1, n["actor_count"]?.int ?? actors.count),
+            text: text, createdAt: n.first("latest_at", "created")?.date,
+            isRead: n["read_at"].map { !$0.isNull } ?? false, webURL: url,
+            actorUsername: actors.first?.username, actorAvatarURL: actors.first?.avatarURL)
+    }
+
+    /// `POST /notifications/act/` (form fields), as the site's inbox: `intent=read, id, kind` / `intent=read-all, until`.
+    public func markNotificationRead(_ notification: SiteNotification) async {
+        let kind = notification.id.hasPrefix("b") ? "broadcast" : "notification"
+        await notificationAct(["intent": "read", "id": String(notification.id.dropFirst()), "kind": kind])
+    }
+
+    public func markAllNotificationsRead(upTo latest: SiteNotification?) async {
+        guard let date = latest?.createdAt else { return }
+        await notificationAct(["intent": "read-all", "until": ISO8601DateFormatter().string(from: date)])
+    }
+
+    private func notificationAct(_ fields: [String: String]) async {
+        guard session.account != nil else { return }
+        var form = MultipartForm()
+        for (name, value) in fields.sorted(by: { $0.key < $1.key }) { form.field(name, value) }
+        let (type, body) = form.finish()
+        var r = URLRequest(url: Self.base.appendingPathComponent("notifications/act/"))
+        r.httpMethod = "POST"
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.httpBody = body
+        _ = try? await http.send(r)
     }
 
     static func activity(fromRoot data: JSONValue) -> ActivitySummary {
