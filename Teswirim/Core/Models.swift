@@ -214,6 +214,9 @@ public struct SiteCapabilities: Sendable {
     public var chatPhotos = false
     public var chatReplies = false
     public var chatMaxPhotos = 0
+    /// Chat accepts videos (Teswirler: one mp4/mov up to `chatMaxVideoBytes`).
+    public var chatVideos = false
+    public var chatMaxVideoBytes: Int?
     public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
                 photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
                 maxImageBytes: Int?, lostResponseCheck: String) {

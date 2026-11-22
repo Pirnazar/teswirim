@@ -596,6 +596,23 @@
         }
       }
     },
+    "chat.oneFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В одном сообщении можно отправить только одно фото или видео"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir hatda diňe bir surat ýa-da wideo iberip bolýar"
+          }
+        }
+      }
+    },
     "chat.openProfile": {
       "extractionState": "manual",
       "localizations": {
@@ -851,6 +868,40 @@
         }
       }
     },
+    "chat.videoTooBig": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео слишком большое: не больше %d МБ"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wideo gaty uly: iň köp %d MB"
+          }
+        }
+      }
+    },
+    "chat.videos.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В чатах этого сайта нельзя отправить видео"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtyň hatlarynda wideo iberip bolmaýar"
+          }
+        }
+      }
+    },
     "chat.yesterday": {
       "extractionState": "manual",
       "localizations": {
@@ -983,6 +1034,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ýene teswirler"
+          }
+        }
+      }
+    },
+    "comments.moreReplies": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё ответы"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýene jogaplar"
+          }
+        }
+      }
+    },
+    "comments.showReplies": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать ответы: %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d jogaby görkez"
           }
         }
       }

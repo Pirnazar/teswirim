@@ -132,10 +132,15 @@ public actor MakalamClient: SiteClient {
         try await replyPage(postID: item.key.id, cursor: cursor)
     }
 
-    private func replyPage(postID: String, cursor: String) async throws -> CommentPage {
+    /// Replies are posts: the answers to any reply come from `/posts/list?source=replies&id={reply}` (checked live).
+    public func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage {
+        try await replyPage(postID: comment.key.id, cursor: cursor)
+    }
+
+    private func replyPage(postID: String, cursor: String?) async throws -> CommentPage {
         var components = URLComponents(string: Self.base.absoluteString + "/posts/list")!
         components.queryItems = [.init(name: "source", value: "replies"), .init(name: "id", value: postID),
-                                 .init(name: "sort", value: "top"), .init(name: "cursor", value: cursor)]
+                                 .init(name: "sort", value: "top")] + (cursor.map { [.init(name: "cursor", value: $0)] } ?? [])
         let json = try Self.json(try await http.send(.get(components.url!)))
         let page = json["page"] ?? json
         let rows = (page.first("results", "items")?.array ?? []).map { $0["item"] ?? $0 }
@@ -649,6 +654,7 @@ public actor MakalamClient: SiteClient {
     /// is sent with kind `images` and their `attachment_ids`; a quoted message is `reply_to_seq`.
     public func send(_ outgoing: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
         guard conversation.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        guard outgoing.videos.isEmpty else { throw APIError.notSupported("chat.videos.unsupported") }
         var ids: [JSONValue] = []
         for (index, photo) in outgoing.photos.enumerated() {
             ids.append(try await uploadChatPhoto(photo, name: "photo-\(index + 1).jpg", to: conversation))

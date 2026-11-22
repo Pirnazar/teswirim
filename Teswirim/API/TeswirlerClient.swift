@@ -28,6 +28,12 @@ public actor TeswirlerClient: SiteClient {
         // Comment form of the site: one optional image, `parentCommentId` for answers to a comment.
         caps.replies = .available
         caps.replyImages = 1
+        // Chat composer of the site: one photo (≤ 5 MB) or video (≤ 20 MB) per message, `parentMessageId`.
+        caps.chatPhotos = true
+        caps.chatVideos = true
+        caps.chatReplies = true
+        caps.chatMaxPhotos = 1
+        caps.chatMaxVideoBytes = 20 * 1024 * 1024
         return caps
     }()
 
@@ -304,11 +310,16 @@ public actor TeswirlerClient: SiteClient {
     }
 
     private func upload(_ jpeg: Data, name: String) async throws -> String {
+        try await upload(.jpeg(jpeg), name: name, folder: "teswirs")
+    }
+
+    /// `POST /uploads?folder={teswirs|chat}` (multipart `file`) → `{url}`, as the site's `uploadFile`.
+    private func upload(_ file: OutgoingFile, name: String, folder: String) async throws -> String {
         var form = MultipartForm()
-        form.file("file", filename: name, mime: "image/jpeg", data: jpeg)
+        form.file("file", filename: name, mime: file.mimeType, data: file.data)
         let (type, body) = form.finish()
         var components = URLComponents(url: Self.api.appendingPathComponent("uploads"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "folder", value: "teswirs")]
+        components.queryItems = [URLQueryItem(name: "folder", value: folder)]
         var r = URLRequest(url: components.url!)
         r.httpMethod = "POST"
         r.setValue(type, forHTTPHeaderField: "Content-Type")
@@ -319,6 +330,14 @@ public actor TeswirlerClient: SiteClient {
     }
 
     // MARK: - Replies
+
+    /// `GET /pikirler/{post}/comments/{comment}/replies` (or `/blogs/…`) → `{items, hasMore}`, paged with `skip`.
+    /// Replies carry their own `repliesCount`, so the tree can go deeper (checked live).
+    public func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage {
+        let collection = post.kind == .article ? "blogs" : "pikirler"
+        return try await comments(path: "/\(collection)/\(post.key.id.urlPathEscaped)/comments/\(comment.key.id.urlPathEscaped)/replies",
+                                  cursor: cursor)
+    }
 
     /// `POST /pikirler/{id}/comments` or `/blogs/{id}/comments` with the fields of the site's comment form:
     /// `content`, `image` (URL from `/uploads?folder=teswirs`), `parentCommentId`, `mentionedUserIds`.
@@ -435,6 +454,35 @@ public actor TeswirlerClient: SiteClient {
         message.clientID = clientID
         message.delivery = .sent
         return message
+    }
+
+    /// Photo or video and/or a quoted message, as the site's chat sends them: the file goes to
+    /// `/uploads?folder=chat`, then `POST /conversations/{id}/messages {content, parentMessageId, attachmentUrl}`.
+    /// One file per message (the site's limit).
+    public func send(_ outgoing: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        guard outgoing.files.count <= 1 else { throw APIError.http(status: 400, message: L10n.t("chat.oneFile")) }
+        var attachment: String?
+        if let file = outgoing.files.first {
+            attachment = try await upload(file, name: "chat.\(file.fileExtension)", folder: "chat")
+        }
+        let body = Self.chatMessageBody(text: outgoing.text, parentMessageID: outgoing.replyTo?.id, attachmentURL: attachment)
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id).appendingPathComponent("messages")
+        let data = try await sendAuthorized(.json("POST", url, body: body))
+        guard var message = Self.message(data, in: conversation, me: session.account?.userID) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.clientID = clientID
+        message.delivery = .sent
+        return message
+    }
+
+    /// Keys left out when empty, like the site (`content || undefined`).
+    static func chatMessageBody(text: String, parentMessageID: String?, attachmentURL: String?) -> JSONValue {
+        var body: [String: JSONValue] = [:]
+        if !text.isEmpty { body["content"] = .string(text) }
+        if let parentMessageID { body["parentMessageId"] = .string(parentMessageID) }
+        if let attachmentURL { body["attachmentUrl"] = .string(attachmentURL) }
+        return .object(body)
     }
 
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {

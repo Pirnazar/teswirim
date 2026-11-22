@@ -133,6 +133,22 @@ func main() async {
         check("teswirler new chat needs session", false)
     } catch { check("teswirler new chat needs session", (error as? APIError) == .signInRequired) }
 
+    // 2c'. Answers to replies (second level and deeper)
+    for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
+        var checked = false
+        for post in feed.visible.filter({ $0.key.site == site && ($0.replyCount ?? 0) >= 2 }).prefix(12) where !checked {
+            guard let thread = try? await client.thread(for: post),
+                  let parent = thread.replies.comments.first(where: { ($0.replyCount ?? 0) > 0 }) else { continue }
+            checked = true
+            do {
+                let page = try await client.commentReplies(of: parent, on: post, cursor: nil)
+                check("\(site) answers to a reply", !page.comments.isEmpty && page.comments.allSatisfy { $0.key.site == site },
+                      "\(page.comments.count) of \(parent.replyCount ?? 0), deeper: \(page.comments.filter { ($0.replyCount ?? 0) > 0 }.count)")
+            } catch { check("\(site) answers to a reply", false, "\(error)") }
+        }
+        if !checked { print("INFO \(site): no reply with answers among the first posts") }
+    }
+
     // 2d. Time to open a post, an article and a profile (what the reader waits for after a tap)
     func timed<T>(_ label: String, _ work: () async throws -> T) async -> T? {
         let start = Date()

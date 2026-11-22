@@ -12,6 +12,7 @@ struct PostDetailView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var replyingTo: Comment?
+    @State private var addedReplies: [ItemKey: [Comment]] = [:]
 
     private var client: SiteClient? { model.clients[item.key.site] }
 
@@ -50,7 +51,8 @@ struct PostDetailView: View {
                 }
 
                 CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
-                                emptyKey: "post.noReplies", onReply: { replyingTo = $0 }) { Task { await loadMore() } } retry: { Task { await load() } }
+                                emptyKey: "post.noReplies", post: shown, added: addedReplies,
+                                onReply: { replyingTo = $0 }) { Task { await loadMore() } } retry: { Task { await load() } }
             }
         }
         .background(Theme.bg)
@@ -65,8 +67,10 @@ struct PostDetailView: View {
         .refreshable { await load() }
         .task { if post == nil { await load() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ReplyComposer(post: shown, replyingTo: $replyingTo) { reply in
-                if let reply, !replies.contains(where: { $0.key == reply.key }) {
+            ReplyComposer(post: shown, replyingTo: $replyingTo) { reply, parent in
+                if let reply, let parent {
+                    addedReplies[parent.key, default: []].append(reply)
+                } else if let reply, !replies.contains(where: { $0.key == reply.key }) {
                     replies.append(reply)
                 } else {
                     Task { await load() }
@@ -111,6 +115,10 @@ struct CommentsSection: View {
     let loading: Bool
     let hasMore: Bool
     let emptyKey: String
+    /// Post the replies belong to (needed to load answers to a reply); nil = flat list.
+    var post: FeedItem? = nil
+    /// Replies just written, by the reply they answer, shown in place without reloading.
+    var added: [ItemKey: [Comment]] = [:]
     var onReply: ((Comment) -> Void)? = nil
     let more: () -> Void
     let retry: () -> Void
@@ -126,7 +134,11 @@ struct CommentsSection: View {
                 .padding(Theme.Metrics.rowPadding)
             }
             ForEach(comments) { comment in
-                CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
+                if let post {
+                    CommentThread(comment: comment, post: post, depth: 0, added: added, onReply: onReply)
+                } else {
+                    CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
+                }
                 Hairline()
             }
             if loading {
@@ -139,6 +151,76 @@ struct CommentsSection: View {
                 Text(L10n.t(emptyKey)).font(.system(size: 14)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(24)
             }
+        }
+    }
+}
+
+/// A reply with its answers, loaded on demand and nested to any depth (indent stops growing after 4 levels).
+struct CommentThread: View {
+    @Environment(AppModel.self) private var model
+    let comment: Comment
+    let post: FeedItem
+    let depth: Int
+    let added: [ItemKey: [Comment]]
+    var onReply: ((Comment) -> Void)?
+
+    @State private var children: [Comment] = []
+    @State private var cursor: String?
+    @State private var expanded = false
+    @State private var loading = false
+    @State private var error: String?
+
+    private var indent: CGFloat { CGFloat(min(depth, 4)) * 22 }
+
+    var body: some View {
+        let fresh = (added[comment.key] ?? []).filter { new in !children.contains { $0.key == new.key } }
+        let total = max(comment.replyCount ?? 0, children.count + fresh.count)
+        VStack(alignment: .leading, spacing: 0) {
+            CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
+                .padding(.leading, indent)
+                .overlay(alignment: .leading) {
+                    if depth > 0 {
+                        Rectangle().fill(Theme.border).frame(width: 2).padding(.leading, indent - 10).padding(.vertical, 6)
+                    }
+                }
+            if expanded || !fresh.isEmpty {
+                ForEach(children + fresh) { child in
+                    CommentThread(comment: child, post: post, depth: depth + 1, added: added, onReply: onReply)
+                }
+            }
+            Group {
+                if loading {
+                    ProgressView().controlSize(.small)
+                } else if let error {
+                    Button(error) { Task { await load(more: expanded) } }
+                        .font(.system(size: 13)).foregroundStyle(Theme.danger)
+                } else if !expanded && total > 0 {
+                    Button(L10n.f("comments.showReplies", total)) { Task { await load(more: false) } }
+                } else if expanded && cursor != nil {
+                    Button(L10n.t("comments.moreReplies")) { Task { await load(more: true) } }
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+            .buttonStyle(.borderless)
+            .padding(.leading, indent + Theme.Metrics.rowPadding + 44)
+            .padding(.bottom, (loading || error != nil || (!expanded && total > 0) || (expanded && cursor != nil)) ? 8 : 0)
+        }
+    }
+
+    private func load(more: Bool) async {
+        guard let client = model.clients[comment.key.site], !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await client.commentReplies(of: comment, on: post, cursor: more ? cursor : nil)
+            let known = Set(children.map(\.key))
+            children = (more ? children : []) + page.comments.filter { !more || !known.contains($0.key) }
+            cursor = page.nextCursor
+            expanded = true
+            error = nil
+        } catch {
+            self.error = APIError.from(error).userMessage
         }
     }
 }
@@ -203,6 +285,7 @@ struct ArticleReaderView: View {
     @State private var error: String?
     @State private var commentsError: String?
     @State private var replyingTo: Comment?
+    @State private var addedReplies: [ItemKey: [Comment]] = [:]
     @State private var loadingComments = false
 
     private var client: SiteClient? { model.clients[item.key.site] }
@@ -262,6 +345,7 @@ struct ArticleReaderView: View {
                         .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 16).padding(.bottom, 4)
                     CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
                                     hasMore: commentsCursor != nil, emptyKey: "article.noComments",
+                                    post: detail?.item, added: addedReplies,
                                     onReply: { replyingTo = $0 }) {
                         Task { await loadComments(more: true) }
                     } retry: { Task { await loadComments(more: false) } }
@@ -289,8 +373,10 @@ struct ArticleReaderView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let detail {
                 ReplyComposer(post: detail.item, threadPostID: item.key.site == .makalam ? detail.commentsRef : nil,
-                              replyingTo: $replyingTo) { reply in
-                    if let reply, !comments.contains(where: { $0.key == reply.key }) {
+                              replyingTo: $replyingTo) { reply, parent in
+                    if let reply, let parent {
+                        addedReplies[parent.key, default: []].append(reply)
+                    } else if let reply, !comments.contains(where: { $0.key == reply.key }) {
                         comments.append(reply)
                     } else {
                         Task { await load() } // fresh article data carries the current discussion

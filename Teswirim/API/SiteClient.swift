@@ -41,6 +41,8 @@ public protocol SiteClient: AnyObject, Sendable {
     // Replies and rich chat messages
     /// Publishes a reply on the post's own site; returns the stored reply when the server sends it back.
     func reply(_ draft: ReplyDraft) async throws -> Comment?
+    /// Answers to one reply (any depth), paged.
+    func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage
     /// Sends text with photos and/or a quoted message. Plain text goes through `send`.
     func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
 }
@@ -53,6 +55,9 @@ public extension SiteClient {
     }
     func startConversation(with profile: Profile) async throws -> Conversation { throw APIError.notSupported("chat.start.unsupported") }
     func reply(_ draft: ReplyDraft) async throws -> Comment? { throw APIError.notSupported("reply.unsupported") }
+    func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage {
+        throw APIError.notSupported("reply.unsupported")
+    }
     func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
         guard message.isPlainText else { throw APIError.notSupported("chat.photos.unsupported") }
         return try await send(message.text, to: conversation, clientID: clientID)

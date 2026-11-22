@@ -124,8 +124,9 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload` (multipart `upload` → 201 `{id}`, 503 → повтор), до 6 файлов, ≤ 10 МБ | Включено на обоих |
 | Ответ на пост и на ответ | 🔎 `POST /pikirler/{id}/comments` или `/blogs/{id}/comments {content, image, parentCommentId, mentionedUserIds}` (401 без входа) | 🔎 тот же `POST /posts/action`, `parent` = id поста или ответа; у статьи — id её поста | Включено на обоих |
 | Фото в ответе | 🔎 одно, `image` из `/uploads?folder=teswirs` | 🔎 до 6, как в посте | Включено |
-| Фото в чате | ⛔ в веб-клиенте не найдено | 🔎 `POST /chat-api/conversations/{id}/media` (`file`, `kind=image`) → `attachment_ids`, сообщение `kind: images` | Makalam |
-| Ответ на сообщение в чате | ⛔ поле отправки не найдено (показ `parentMessage` есть) | 🔎 `reply_to_seq` | Makalam |
+| Фото и видео в чате | 🔎 файл в `POST /uploads?folder=chat` → `url`, затем `POST …/messages {content, parentMessageId, attachmentUrl}`; один файл на сообщение, фото ≤ 5 МБ, видео ≤ 20 МБ (модуль чата сайта) | 🔎 `POST /chat-api/conversations/{id}/media` (`file`, `kind=image`) → `attachment_ids`, сообщение `kind: images`; видео нет | Включено на обоих |
+| Ответ на сообщение в чате | 🔎 `parentMessageId` | 🔎 `reply_to_seq` | Включено на обоих |
+| Ответы на ответы (любая глубина) | ✅ `GET /pikirler/{id}/comments/{cid}/replies?skip&take` (у статей `/blogs/…`) → `{items, hasMore}`, у ответов свой `repliesCount` | ✅ `GET /posts/list?source=replies&id={ответ}&sort=top` | «N jogaby görkez» под ответом |
 | Лимит текста | ⛔ клиентского лимита нет, проверяет сервер | ✅ 500 символов (`postRules` из root-loader) | Показывается в форме |
 | Проверка после потерянного ответа | 🔎 `GET /pikirler/user/{username}`, сверка текста и времени | 🔎 профиль `/@user/_.data`; повтор безопасен благодаря `key` | Реализовано |
 | Список диалогов | ☑️ `GET /conversations?skip&take` | 🔎 `GET /chat-api/conversations?folder=primary/requests&cursor` (модуль API чата сайта; 403 без входа) | Включено на обоих |
@@ -253,6 +254,12 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   внутри приложения (`SiteLink`). Остальные открываются во встроенном браузере (`SFSafariViewController`),
   почта и телефон — системой. Если пост по ссылке не загрузился, есть «Brauzerde aç». В чате Makalam под
   сообщением показываются карточки ссылок (`link_cards`) и пересланные посты (`post`), их присылает сам сайт.
+- **Ветки ответов.** Раньше показывался только первый уровень ответов. Теперь под ответом, у которого есть свои
+  ответы, стоит «N jogaby görkez». Ветка раскрывается на месте и вкладывается на любую глубину (отступ растёт до
+  4 уровней), есть «Ýene jogaplar». Свой ответ на вложенный ответ появляется сразу под ним.
+- **Фото и видео в чате Teswirler.** Раньше отправить их было нельзя. Теперь — одно фото или видео на сообщение,
+  как на сайте: файл уходит в `/uploads?folder=chat`, сообщение — с `attachmentUrl`. Размер проверяется до
+  отправки (видео до 20 МБ). Ответ на сообщение передаётся через `parentMessageId`.
 - **Фото и ответы в чате Makalam.** Кнопка фото (до 6), превью с удалением, «Jogap ber» в меню сообщения
   (`reply_to_seq`). Пока идёт отправка, показывается пузырь с числом фото. При ошибке «Gaýtala» отправляет те
   же фото и ту же цитату с тем же `client_id`.
@@ -289,7 +296,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
 | Синтаксис всех 45 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **58/58 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **61/61 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -314,7 +321,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 58 тестов внутри app-хоста.
+2. `xcodebuild … test`: те же 61 тест внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;

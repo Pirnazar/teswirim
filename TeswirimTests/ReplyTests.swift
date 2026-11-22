@@ -77,3 +77,34 @@ final class ReplyTests: XCTestCase {
         XCTAssertEqual(client.sendCalls.count, 1, "plain text keeps the text call")
     }
 }
+
+/// Teswirler chat media: the site's chat sends `{content?, parentMessageId?, attachmentUrl?}`.
+final class TeswirlerChatMediaTests: XCTestCase {
+    func testChatBodyLeavesOutEmptyKeys() {
+        XCTAssertEqual(TeswirlerClient.chatMessageBody(text: "", parentMessageID: nil, attachmentURL: "https://x.test/a.mp4"),
+                       .object(["attachmentUrl": .string("https://x.test/a.mp4")]))
+        XCTAssertEqual(TeswirlerClient.chatMessageBody(text: "Salam", parentMessageID: "m1", attachmentURL: nil),
+                       .object(["content": .string("Salam"), "parentMessageId": .string("m1")]))
+    }
+
+    func testOutgoingFiles() {
+        let video = OutgoingFile(data: Data([0]), kind: .video, mimeType: "video/mp4", fileExtension: "mp4")
+        let message = OutgoingMessage(text: "", photos: [Data([1])], files: [video])
+        XCTAssertEqual(message.files.count, 2)
+        XCTAssertEqual(message.photos, [Data([1])])
+        XCTAssertEqual(message.videos, [video])
+        XCTAssertFalse(message.isPlainText)
+        XCTAssertTrue(OutgoingMessage(text: "x").isPlainText)
+    }
+
+    /// The site's limits: one file per message, videos up to 20 MB.
+    func testTeswirlerChatCapabilities() {
+        let caps = ClientFactory.make(store: MemorySecretStore())[.teswirler]!.capabilities
+        XCTAssertTrue(caps.chatPhotos)
+        XCTAssertTrue(caps.chatVideos)
+        XCTAssertTrue(caps.chatReplies)
+        XCTAssertEqual(caps.chatMaxPhotos, 1)
+        XCTAssertEqual(caps.chatMaxVideoBytes, 20 * 1024 * 1024)
+        XCTAssertFalse(ClientFactory.make(store: MemorySecretStore())[.makalam]!.capabilities.chatVideos)
+    }
+}

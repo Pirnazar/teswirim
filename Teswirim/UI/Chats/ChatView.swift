@@ -15,8 +15,9 @@ struct ChatView: View {
     @State private var error: String?
     @State private var text = ""
     @State private var sending = false
-    @State private var photos: [Data] = []
+    @State private var files: [OutgoingFile] = []
     @State private var picker: [PhotosPickerItem] = []
+    @State private var importError: String?
     @State private var replyingTo: ChatMessage?
     /// Photos and quote of messages still unsent, by client id, so "retry" resends the same content.
     @State private var outbox: [String: OutgoingMessage] = [:]
@@ -131,7 +132,7 @@ struct ChatView: View {
 
     private var canSend: Bool {
         !sending && model.account(site) != nil
-            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty)
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
     }
 
     private var composer: some View {
@@ -152,16 +153,20 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 4)
             }
-            if !photos.isEmpty {
-                PendingPhotosStrip(photos: photos) { photos.remove(at: $0) }
+            if !files.isEmpty {
+                PendingPhotosStrip(files: files) { files.remove(at: $0) }
+            }
+            if let importError {
+                Text(importError).font(.system(size: 12)).foregroundStyle(Theme.danger)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if let caps, caps.chatPhotos, model.account(site) != nil {
-                    PhotosPicker(selection: $picker, maxSelectionCount: max(1, caps.chatMaxPhotos - photos.count), matching: .images) {
+                    PhotosPicker(selection: $picker, maxSelectionCount: max(1, caps.chatMaxPhotos - files.count),
+                                 matching: caps.chatVideos ? .any(of: [.images, .videos]) : .images) {
                         Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.accent)
                             .frame(width: 36, height: 36)
                     }
-                    .disabled(sending || photos.count >= caps.chatMaxPhotos)
+                    .disabled(sending || files.count >= caps.chatMaxPhotos)
                     .accessibilityLabel(L10n.t("chat.addPhoto"))
                 }
                 TextField(L10n.f("chat.placeholder", site.displayName), text: $text, axis: .vertical)
@@ -189,8 +194,10 @@ struct ChatView: View {
         .onChange(of: picker) { _, items in
             guard !items.isEmpty, let caps else { return }
             Task {
-                let added = await PhotoImport.jpegs(items, maxBytes: caps.maxImageBytes)
-                photos = Array((photos + added).prefix(caps.chatMaxPhotos))
+                let result = await PhotoImport.files(items, maxImageBytes: caps.maxImageBytes,
+                                                     videos: caps.chatVideos, maxVideoBytes: caps.chatMaxVideoBytes)
+                files = Array((files + result.files).prefix(caps.chatMaxPhotos))
+                importError = result.error
                 picker = []
             }
         }
@@ -253,9 +260,10 @@ struct ChatView: View {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         sending = true
-        let outgoing = OutgoingMessage(text: body, photos: photos, replyTo: replyingTo)
+        let outgoing = OutgoingMessage(text: body, files: files, replyTo: replyingTo)
         text = ""
-        photos = []
+        files = []
+        importError = nil
         replyingTo = nil
         let clientID = UUID().uuidString.lowercased()
         outbox[clientID] = outgoing
@@ -272,9 +280,10 @@ struct ChatView: View {
     /// Local bubble while sending: the text, a photo count, and the quoted message.
     private func placeholder(for outgoing: OutgoingMessage, clientID: String) -> ChatMessage {
         var text = outgoing.text
-        if !outgoing.photos.isEmpty {
-            let photos = L10n.t("chat.attachment.photo") + (outgoing.photos.count > 1 ? " ×\(outgoing.photos.count)" : "")
-            text = text.isEmpty ? photos : photos + "\n" + text
+        if !outgoing.files.isEmpty {
+            let label = L10n.t(outgoing.videos.isEmpty ? "chat.attachment.photo" : "chat.attachment.video")
+            let files = label + (outgoing.files.count > 1 ? " ×\(outgoing.files.count)" : "")
+            text = text.isEmpty ? files : files + "\n" + text
         }
         return ChatMessage(id: "local:\(clientID)", conversation: conversation.key, text: text, createdAt: Date(),
                            isMine: true, clientID: clientID, delivery: .sending,

@@ -31,17 +31,36 @@ public struct ReplyDraft: Sendable {
     public var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty }
 }
 
-/// A chat message to send: text, photos and the message it answers.
-public struct OutgoingMessage: Sendable {
-    public var text: String
-    public var photos: [Data]
-    public var replyTo: ChatMessage?
+/// A photo or video to upload.
+public struct OutgoingFile: Sendable, Equatable {
+    public var data: Data
+    public var kind: MediaKind
+    public var mimeType: String
+    public var fileExtension: String
 
-    public init(text: String, photos: [Data] = [], replyTo: ChatMessage? = nil) {
-        self.text = text; self.photos = photos; self.replyTo = replyTo
+    public init(data: Data, kind: MediaKind, mimeType: String, fileExtension: String) {
+        self.data = data; self.kind = kind; self.mimeType = mimeType; self.fileExtension = fileExtension
     }
 
-    public var isPlainText: Bool { photos.isEmpty && replyTo == nil }
+    public static func jpeg(_ data: Data) -> OutgoingFile {
+        OutgoingFile(data: data, kind: .image, mimeType: "image/jpeg", fileExtension: "jpg")
+    }
+}
+
+/// A chat message to send: text, photos or videos, and the message it answers.
+public struct OutgoingMessage: Sendable {
+    public var text: String
+    public var files: [OutgoingFile]
+    public var replyTo: ChatMessage?
+
+    public init(text: String, photos: [Data] = [], files: [OutgoingFile] = [], replyTo: ChatMessage? = nil) {
+        self.text = text; self.files = photos.map(OutgoingFile.jpeg) + files; self.replyTo = replyTo
+    }
+
+    /// JPEG photos only.
+    public var photos: [Data] { files.filter { $0.kind == .image }.map(\.data) }
+    public var videos: [OutgoingFile] { files.filter { $0.kind == .video } }
+    public var isPlainText: Bool { files.isEmpty && replyTo == nil }
 }
 
 public enum ReplyResult: Sendable {
