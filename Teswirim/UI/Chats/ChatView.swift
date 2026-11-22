@@ -79,7 +79,8 @@ struct ChatView: View {
             await load()
             // Lightweight polling while the chat is open (neither site exposes a documented push channel).
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                // Neither site offers the app a realtime channel; a short poll keeps new messages and read ticks fresh.
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if !Task.isCancelled { await refreshLatest() }
             }
         }
@@ -223,8 +224,13 @@ struct ChatView: View {
 
     private func refreshLatest() async {
         guard let client, !sending else { return }
-        if let page = try? await client.messages(in: conversation.key, olderThan: nil) {
-            merge(page.messages)
+        guard let page = try? await client.messages(in: conversation.key, olderThan: nil) else { return }
+        let known = Set(messages.map(\.id))
+        merge(page.messages)
+        // New messages from the other side arrived while the chat is open: they are read now.
+        if let last = page.messages.last(where: { !$0.isMine }), !known.contains(last.id) {
+            await client.markRead(conversation.key, upTo: page.messages.last)
+            model.chats.update(conversation.key, lastMessage: page.messages.last, read: true)
         }
     }
 
@@ -242,15 +248,20 @@ struct ChatView: View {
     /// Server messages replace local placeholders with the same client id; order by time/seq.
     private func merge(_ incoming: [ChatMessage]) {
         var byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        for m in incoming {
+        for var m in incoming {
             if let cid = m.clientID, let local = byID.values.first(where: { $0.clientID == cid && $0.id != m.id }) {
                 byID[local.id] = nil
             }
+            // "Read" never goes back to "sent" (a refresh may come without the read state).
+            if byID[m.id]?.isReadByPeer == true { m.isReadByPeer = true }
             byID[m.id] = m
         }
+        // One consistent order: by time, then by the site's sequence number (Makalam), then by id.
         messages = byID.values.sorted {
-            if let a = $0.seq, let b = $1.seq { return a < b }
-            return ($0.createdAt ?? .distantFuture) < ($1.createdAt ?? .distantFuture)
+            let a = $0.createdAt ?? .distantFuture, b = $1.createdAt ?? .distantFuture
+            if a != b { return a < b }
+            if let x = $0.seq, let y = $1.seq, x != y { return x < y }
+            return $0.id < $1.id
         }
     }
 
@@ -419,12 +430,23 @@ struct MessageBubble: View {
     private var status: some View {
         HStack(spacing: 4) {
             if let date = message.createdAt {
-                Text(date.formatted(date: .omitted, time: .shortened))
+                // 24-hour clock in the phone's time zone, as both sites show it.
+                Text(date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
+                    .monospacedDigit()
             }
             if message.isMine {
                 switch message.delivery {
                 case .sending:
                     Image(systemName: "clock"); Text(L10n.t("chat.status.sending"))
+                case .sent where message.isReadByPeer:
+                    // Two ticks in the accent colour: seen by the other side.
+                    HStack(spacing: -5) {
+                        Image(systemName: "checkmark")
+                        Image(systemName: "checkmark")
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L10n.t("chat.status.read"))
                 case .sent:
                     Image(systemName: "checkmark").accessibilityLabel(L10n.t("chat.status.sent"))
                 case .failed(let reason):

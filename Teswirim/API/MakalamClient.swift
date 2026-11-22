@@ -586,10 +586,17 @@ public actor MakalamClient: SiteClient {
 
     /// `GET /conversations/{id}/messages?limit&before_seq` → `{results, has_more_before}`.
     public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
-        var query = [URLQueryItem(name: "limit", value: "50")]
-        if let cursor { query.append(.init(name: "before_seq", value: cursor)) }
-        let json = try await chatRequest("GET", "/conversations/\(conversation.id.urlPathEscaped)/messages", query: query)
+        var items = [URLQueryItem(name: "limit", value: "50")]
+        if let cursor { items.append(.init(name: "before_seq", value: cursor)) }
+        let query = items
+        let path = "/conversations/\(conversation.id.urlPathEscaped)"
+        // `getConversation` carries `peer_read_seq`: my messages up to it are read (the site's "read" tick).
+        async let page = chatRequest("GET", path + "/messages", query: query)
+        async let detail = cursor == nil ? try? chatRequest("GET", path) : nil
+        let json = try await page
+        let peerRead = await detail.flatMap { ($0["conversation"] ?? $0)["peer_read_seq"]?.int }
         let messages = json.listItems.compactMap { Self.message($0, in: conversation) }
+            .map { message in message.readByPeer(peerRead.map { (message.seq ?? .max) <= $0 } ?? false) }
             .sorted { ($0.seq ?? 0) < ($1.seq ?? 0) }
         let older = (json["has_more_before"]?.bool == true) ? messages.first?.seq.map(String.init) : nil
         return MessagePage(messages: messages, olderCursor: older)

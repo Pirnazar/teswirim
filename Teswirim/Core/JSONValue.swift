@@ -101,7 +101,11 @@ public enum JSONValue: Hashable, Sendable {
         return URL(string: s)
     }
 
-    public var date: Date? { text.flatMap(SiteDate.parse) }
+    /// ISO-8601 text (with or without time zone) or a Unix timestamp in seconds or milliseconds.
+    public var date: Date? {
+        if case .number(let n) = self { return SiteDate.fromEpoch(n) }
+        return text.flatMap(SiteDate.parse)
+    }
 
     /// First non-nil value among several candidate keys (APIs differ between list and detail shapes).
     public func first(_ keys: String...) -> JSONValue? {
@@ -164,9 +168,16 @@ public enum SiteDate {
     }()
     private static let lock = NSLock()
 
-    /// Parses ISO-8601 timestamps from both sites:
-    /// Teswirler `2026-11-21T20:58:22.538Z`, Makalam `2026-11-22T00:30:48.532441+05:00` (microseconds).
-    public static func parse(_ raw: String) -> Date? {
+    /// Parses timestamps from both sites: Teswirler `2026-11-21T20:58:22.538Z`, Makalam
+    /// `2026-11-22T00:30:48.532441+05:00` (microseconds). Also accepted, as the Teswirler bot does: a time without
+    /// a zone (taken as UTC, not as the phone's local time), a space instead of `T`, and Unix timestamps.
+    public static func parse(_ input: String) -> Date? {
+        var raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let number = Double(raw), raw.allSatisfy({ $0.isNumber || $0 == "." }) { return fromEpoch(number) }
+        if raw.count > 10, raw[raw.index(raw.startIndex, offsetBy: 10)] == " " {
+            raw.replaceSubrange(raw.index(raw.startIndex, offsetBy: 10)...raw.index(raw.startIndex, offsetBy: 10), with: "T")
+        }
+        if raw.contains("T"), !hasZone(raw) { raw += "Z" }
         lock.lock(); defer { lock.unlock() }
         if let d = fractional.date(from: raw) ?? plain.date(from: raw) { return d }
         // ISO8601DateFormatter accepts at most milliseconds on some platforms: trim extra fraction digits.
@@ -177,5 +188,18 @@ public enum SiteDate {
         let millis = String(digits.prefix(3)).padding(toLength: 3, withPad: "0", startingAt: 0)
         let normalized = String(raw[..<dot]) + "." + millis + String(raw[end...])
         return fractional.date(from: normalized) ?? plain.date(from: String(raw[..<dot]) + String(raw[end...]))
+    }
+
+    /// `Z`, `+05:00`, `+0500` or `-03` after the time part.
+    static func hasZone(_ raw: String) -> Bool {
+        guard let t = raw.firstIndex(of: "T") else { return false }
+        let time = raw[raw.index(after: t)...]
+        return time.hasSuffix("Z") || time.contains("+") || time.contains("-")
+    }
+
+    /// Seconds, or milliseconds when the number is too large to be seconds.
+    public static func fromEpoch(_ value: Double) -> Date? {
+        guard value > 0 else { return nil }
+        return Date(timeIntervalSince1970: value > 100_000_000_000 ? value / 1000 : value)
     }
 }

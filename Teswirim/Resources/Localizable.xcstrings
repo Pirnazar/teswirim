@@ -783,6 +783,23 @@
         }
       }
     },
+    "chat.status.read": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прочитано"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okaldy"
+          }
+        }
+      }
+    },
     "chat.status.sending": {
       "extractionState": "manual",
       "localizations": {
