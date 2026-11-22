@@ -18,6 +18,7 @@ struct FeedScreen: View {
                     ToolbarItem(placement: .principal) {
                         ScreenTitle(text: tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
                     }
+                    ToolbarItem(placement: .topBarLeading) { NotificationsBell() }
                     ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
                 .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -37,6 +38,7 @@ struct RouteView: View {
         case .article(let item): ArticleReaderView(item: item)
         case .conversation(let conversation): ChatView(conversation: conversation)
         case .profile(let site, let username): ProfileView(site: site, username: username)
+        case .notifications: NotificationsScreen()
         }
     }
 }

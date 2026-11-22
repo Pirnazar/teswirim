@@ -137,6 +137,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
 | Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
 | Список уведомлений | ☑️ `GET /notifications?skip&take` (бот), `GET /notifications/unread-count` ✅ существует (401 без входа) | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` в root-loader | Локальные уведомления, см. ниже |
+| Страница уведомлений | ☑️ `GET /notifications?skip&take`, 🔎 `POST /notifications/{id}/read`, `POST /notifications/read-all` (401 без входа) | 🔎 загрузчик `/notifications/` → `inbox.page{results, next}`, `/notifications/page/?filter=all&cursor`, `POST /notifications/act/` (`intent=read` / `read-all`) | Колокольчик в шапке лент |
 | Push на устройство | ⛔ нет регистрации device token | ⛔ только Web Push для браузера (`/notifications/push/`, VAPID) | Нет; вместо него проверки из приложения |
 
 \* Публикация в Teswirler использует тот же REST API и тот же токен, что и подтверждённые ботом эндпоинты.
@@ -254,6 +255,15 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   внутри приложения (`SiteLink`). Остальные открываются во встроенном браузере (`SFSafariViewController`),
   почта и телефон — системой. Если пост по ссылке не загрузился, есть «Brauzerde aç». В чате Makalam под
   сообщением показываются карточки ссылок (`link_cards`) и пересланные посты (`post`), их присылает сам сайт.
+- **Страница уведомлений.** Колокольчик в шапке Pikirler и Makalalar показывает число непрочитанных и открывает
+  общий список уведомлений обоих сайтов, от новых к старым, с фильтром «Hemmesi / Makalam / Teswirler». В строке:
+  аватар того, кто действовал, значок вида (лайк, ответ, подписка, упоминание, репост, цитата, сообщение, опрос,
+  объявление), метка сайта, время и фрагмент поста. Непрочитанные выделены. Типы двух сайтов (`LIKE`, `new_like`…)
+  сведены в одни категории. Нажатие отмечает уведомление прочитанным на его сайте и открывает пост, статью,
+  профиль или чат внутри приложения. Есть «Hemmesini okaldy et». Каждый сайт листается сам по себе, а сайт без
+  входа показывает свою кнопку входа. Локальное уведомление о лайке или ответе тоже открывает эту страницу.
+  Makalam теперь отдаёт в проверку уведомлений не только счётчик, но и сами уведомления, поэтому оповещение
+  говорит, что именно случилось.
 - **Сессия Teswirler больше не обрывается.** Refresh-токены сервера одноразовые. Когда несколько запросов
   одновременно получали 401 с истёкшим access-токеном (уведомления, чаты, экран), каждый вызывал `/auth/refresh`.
   Первый вызов менял токен, остальные приходили со старым, получали 401, и приложение стирало сессию: «выходит само».
@@ -304,7 +314,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
 | Синтаксис всех 45 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **64/64 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **67/67 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -329,7 +339,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 64 теста внутри app-хоста.
+2. `xcodebuild … test`: те же 67 тестов внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;

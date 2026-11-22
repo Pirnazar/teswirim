@@ -32,6 +32,11 @@ public protocol SiteClient: AnyObject, Sendable {
     // Notifications (read-only; used for local alerts, the sites offer no push for native apps)
     func activity() async throws -> ActivitySummary
 
+    // Notification list (signed in)
+    func notificationPage(cursor: String?) async throws -> NotificationPage
+    func markNotificationRead(_ notification: SiteNotification) async
+    func markAllNotificationsRead(upTo latest: SiteNotification?) async
+
     // Profiles (public)
     func profile(username: String) async throws -> Profile
     func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage
@@ -49,6 +54,9 @@ public protocol SiteClient: AnyObject, Sendable {
 
 public extension SiteClient {
     func activity() async throws -> ActivitySummary { throw APIError.notSupported("notif.unsupported") }
+    func notificationPage(cursor: String?) async throws -> NotificationPage { throw APIError.notSupported("notif.unsupported") }
+    func markNotificationRead(_ notification: SiteNotification) async {}
+    func markAllNotificationsRead(upTo latest: SiteNotification?) async {}
     func profile(username: String) async throws -> Profile { throw APIError.notSupported("profile.unsupported") }
     func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage {
         throw APIError.notSupported("profile.unsupported")

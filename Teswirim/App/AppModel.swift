@@ -13,6 +13,8 @@ enum Route: Hashable {
     case conversation(Conversation)
     /// Public profile, loaded from its own site.
     case profile(Site, String)
+    /// Notifications of both signed-in accounts.
+    case notifications
 
     static func open(_ item: FeedItem) -> Route { item.kind == .article ? .article(item) : .post(item) }
 }
@@ -35,6 +37,8 @@ final class AppModel {
     let compose: ComposeModel
     let chats: ChatsStore
     let notifications: NotificationService
+    /// The notifications page (list of both sites); `notifications` posts the local alerts.
+    let notificationList: NotificationsStore
 
     var selectedTab: AppTab = .pikirler
     var routers: [AppTab: TabRouter] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, TabRouter()) })
@@ -63,6 +67,7 @@ final class AppModel {
         let drafts = DraftStore(directory: support.appendingPathComponent("Drafts", isDirectory: true))
         compose = ComposeModel(clients: clients, drafts: drafts)
         chats = ChatsStore(clients: clients)
+        notificationList = NotificationsStore(clients: clients)
     }
 
     func router(_ tab: AppTab) -> TabRouter { routers[tab]! }
@@ -80,6 +85,7 @@ final class AppModel {
         let account = try await client.signIn(identifier: identifier, password: password)
         accounts[site] = account
         await chats.reload(site, signedIn: true)
+        await notificationList.reload(site)
         await notifications.check()
     }
 
@@ -88,6 +94,7 @@ final class AppModel {
         accounts[site] = nil
         chats.clear(site)
         notifications.forget(site)
+        notificationList.clear(site)
     }
 
     /// Right after launch: both feeds start together (they share Makalam's pages) and signed-in chats load,
@@ -96,7 +103,9 @@ final class AppModel {
         async let posts: Void = pikirler.start()
         async let articles: Void = makalalar.start()
         _ = await (posts, articles)
-        await chats.loadAll()
+        async let chatList: Void = chats.loadAll()
+        async let inbox: Void = notificationList.reload() // the bell shows unread counts from the start
+        _ = await (chatList, inbox)
     }
 
     // MARK: Article prefetch
@@ -136,7 +145,9 @@ final class AppModel {
             chats.filter = site == .makalam ? .makalam : .teswirler
             selectedTab = .hatlar
         case .site:
+            // An alert about likes, replies or follows opens the notifications page.
             selectedTab = .pikirler
+            if router(.pikirler).path.last != .notifications { router(.pikirler).path.append(.notifications) }
         case .web(let url):
             UIApplication.shared.open(url)
         }

@@ -198,6 +198,10 @@ func main() async {
 
     for (site, client) in [(Site.teswirler, teswirler), (Site.makalam, makalam)] {
         do {
+            _ = try await client.notificationPage(cursor: nil)
+            check("\(site) notification page needs session", false)
+        } catch { check("\(site) notification page needs session", (error as? APIError) == .signInRequired) }
+        do {
             _ = try await client.activity()
             check("\(site) notifications need session", false)
         } catch { check("\(site) notifications need session", (error as? APIError) == .signInRequired) }

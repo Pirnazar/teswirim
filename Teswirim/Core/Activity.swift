@@ -10,16 +10,74 @@ public struct SiteNotification: Hashable, Codable, Sendable {
     public let actorCount: Int
     public let text: String?
     public let createdAt: Date?
-    public let isRead: Bool
+    public var isRead: Bool
     public let webURL: URL?
+    public var actorUsername: String?
+    public var actorAvatarURL: URL?
+    /// The conversation a message notification belongs to.
+    public var conversationID: String?
 
     public init(site: Site, id: String, type: String, actor: String?, actorCount: Int = 1, text: String?,
-                createdAt: Date?, isRead: Bool, webURL: URL?) {
+                createdAt: Date?, isRead: Bool, webURL: URL?, actorUsername: String? = nil, actorAvatarURL: URL? = nil,
+                conversationID: String? = nil) {
         self.site = site; self.id = id; self.type = type; self.actor = actor; self.actorCount = actorCount
         self.text = text; self.createdAt = createdAt; self.isRead = isRead; self.webURL = webURL
+        self.actorUsername = actorUsername; self.actorAvatarURL = actorAvatarURL; self.conversationID = conversationID
     }
 
     public var isMessage: Bool { ["MESSAGE", "NEW_MESSAGE"].contains(type.uppercased()) }
+    public var key: ItemKey { ItemKey(site: site, id: id) }
+
+    /// Kind used for the label and icon, normalised across the two sites' type names.
+    public var category: NotificationCategory { NotificationCategory(type) }
+}
+
+/// Teswirler `LIKE`, `ANSWER`, `FOLLOW`… and Makalam `new_like`, `new_reply`, `new_follower`… map to one set.
+public enum NotificationCategory: String, Sendable, CaseIterable {
+    case like, reply, follow, mention, repost, quote, message, newPost, newArticle, poll, announcement, payment, other
+
+    public init(_ type: String) {
+        switch type.lowercased() {
+        case "like", "new_like": self = .like
+        case "answer", "reply", "comment", "new_reply": self = .reply
+        case "follow", "new_follower", "follow_request", "follow_accepted": self = .follow
+        case "mention", "new_mention": self = .mention
+        case "repost", "new_repost": self = .repost
+        case "quote", "new_quote": self = .quote
+        case "message", "new_message": self = .message
+        case "new_teswir", "new_idea": self = .newPost
+        case "new_blog", "new_article": self = .newArticle
+        case "poll", "poll_ended", "poll_voted_ended": self = .poll
+        case "announcement", "welcome": self = .announcement
+        case let t where t.hasPrefix("donation") || t.hasPrefix("withdrawal"): self = .payment
+        default: self = .other
+        }
+    }
+
+    public var labelKey: String {
+        switch self {
+        case .like: return "notif.type.like"
+        case .reply: return "notif.type.answer"
+        case .follow: return "notif.type.follow"
+        case .mention: return "notif.type.mention"
+        case .repost: return "notif.type.repost"
+        case .quote: return "notif.type.quote"
+        case .message: return "notif.type.message"
+        case .newPost: return "notif.type.newPost"
+        case .newArticle: return "notif.type.newArticle"
+        case .poll: return "notif.type.poll"
+        case .announcement: return "notif.type.announcement"
+        case .payment: return "notif.type.payment"
+        case .other: return "notif.type.other"
+        }
+    }
+}
+
+/// One page of a site's notification list, newest first.
+public struct NotificationPage: Sendable {
+    public var items: [SiteNotification]
+    public var nextCursor: String?
+    public init(items: [SiteNotification], nextCursor: String?) { self.items = items; self.nextCursor = nextCursor }
 }
 
 /// What a signed-in account has waiting on one site. A site may report only counts (Makalam's root loader)
@@ -117,18 +175,7 @@ public enum ActivityPlanner {
         return alerts
     }
 
-    static func label(for type: String) -> String {
-        switch type.uppercased() {
-        case "LIKE": return L10n.t("notif.type.like")
-        case "ANSWER", "REPLY", "COMMENT": return L10n.t("notif.type.answer")
-        case "FOLLOW": return L10n.t("notif.type.follow")
-        case "MENTION": return L10n.t("notif.type.mention")
-        case "MESSAGE", "NEW_MESSAGE": return L10n.t("notif.type.message")
-        case "NEW_TESWIR": return L10n.t("notif.type.newPost")
-        case "NEW_BLOG": return L10n.t("notif.type.newArticle")
-        default: return L10n.t("notif.type.other")
-        }
-    }
+    static func label(for type: String) -> String { L10n.t(NotificationCategory(type).labelKey) }
 
     static func body(for n: SiteNotification) -> String {
         var parts: [String] = []

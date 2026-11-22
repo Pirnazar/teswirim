@@ -538,12 +538,38 @@ public actor TeswirlerClient: SiteClient {
         guard let id = j["id"]?.text else { return nil }
         let actors = j["actors"]?.array ?? (j["actor"].map { [$0] } ?? [])
         let read = j["isRead"]?.bool ?? j["read"]?.bool ?? j["readAt"].map { !$0.isNull } ?? false
+        let first = actors.first.map { author($0) }
         return SiteNotification(
             site: .teswirler, id: id, type: j["type"]?.text ?? "OTHER",
-            actor: actors.first.map { author($0).displayName },
+            actor: first?.displayName,
             actorCount: max(1, j["actorCount"]?.int ?? actors.count),
             text: j.first("message", "preview")?.text ?? j["blog"]?["title"]?.text,
-            createdAt: j["createdAt"]?.date, isRead: read, webURL: notificationURL(j))
+            createdAt: j["createdAt"]?.date, isRead: read, webURL: notificationURL(j),
+            actorUsername: first?.username, actorAvatarURL: first?.avatarURL,
+            conversationID: j["conversationId"]?.text)
+    }
+
+    /// `GET /notifications?skip&take` (the list the bot reads), paged with `skip`.
+    public func notificationPage(cursor: String?) async throws -> NotificationPage {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let skip = Int(cursor ?? "0") ?? 0
+        let take = 30
+        let data = try await getData(path: "/notifications",
+                                     query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(take))], auth: true)
+        let rows = data.listItems
+        let more = data["hasMore"]?.bool ?? (rows.count >= take)
+        return NotificationPage(items: rows.compactMap(Self.notification), nextCursor: more ? String(skip + rows.count) : nil)
+    }
+
+    /// `POST /notifications/{id}/read` and `POST /notifications/read-all` (the site's web client).
+    public func markNotificationRead(_ notification: SiteNotification) async {
+        let url = Self.api.appendingPathComponent("notifications").appendingPathComponent(notification.id).appendingPathComponent("read")
+        _ = try? await sendAuthorized(.json("POST", url, body: .object([:])))
+    }
+
+    public func markAllNotificationsRead(upTo latest: SiteNotification?) async {
+        let url = Self.api.appendingPathComponent("notifications").appendingPathComponent("read-all")
+        _ = try? await sendAuthorized(.json("POST", url, body: .object([:])))
     }
 
     /// Same targets as the bot's `notification_url`.
