@@ -111,6 +111,12 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Лента коротких постов без входа | ✅ `GET /pikirler?sort=latest` (хронология, курсор) | ✅ `/_.data` + `/feed/page/` (только ранжированная `for_you`) | Включено для обоих |
 | Лента статей без входа | ✅ `GET /blogs?sort=latest` | ✅ статьи внутри `for_you` (мало, не по времени) | Включено для обоих |
 | Пост и ответы | ✅ `GET /pikirler/{id}`, `/comments` (skip/take) | ✅ `{path}.data`, догрузка `/posts/list?source=replies` 🔎 | Включено |
+| Профиль | ✅ `GET /users/{username}` (без входа; e-mail и дата рождения в ответе есть, приложение их не читает) | ✅ `GET /@{user}/_.data`: `profile`, `privacy`, первая страница | Включено |
+| Посты профиля | ✅ `/pikirler/user/{u}`, `/blogs/user/{u}`, `{items, hasMore}`, страницы через `skip` | ✅ `?tab=replies` или `reposts`, дальше `/feed/page/?source&username&cursor` | Вкладки: Teswirler — посты, статьи; Makalam — посты, ответы, репосты |
+| Репосты | ⛔ на сайте нет | ✅ во вкладке профиля: `reposted_by`, `reposted_date` | Строка «↻ Имя repost etdi» над постом |
+| Видео | ✅ `images[{type: VIDEO}]`, mp4 | ⛔ в ленте не встречалось | Кадр-превью, плеер на весь экран |
+| Опросы | ✅ `poll{options[{text, votesCount}], totalVotes}` | 🔎 `poll{options[{text, percent, is_winner}], total_votes, ends_at}` | Результаты, без голосования |
+| Цитаты, ссылки, матчи | — | ✅ `quote`, 🔎 `link_preview{url, domain, title, image}`, ✅ `match` | Карточки под постом |
 | Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер |
 | Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | ✅ форма и токен `/login/_.data`, 🔎 ответ action | Включено на обоих |
 | Вход через Google | ⛔ нет обмена кода для приложений | ⛔ то же | Показано понятное состояние |
@@ -118,9 +124,11 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload`, до 6 файлов, ≤ 10 МБ | Как публикация |
 | Лимит текста | ⛔ клиентского лимита нет, проверяет сервер | ✅ 500 символов (`postRules` из root-loader) | Показывается в форме |
 | Проверка после потерянного ответа | 🔎 `GET /pikirler/user/{username}`, сверка текста и времени | 🔎 профиль `/@user/_.data`; повтор безопасен благодаря `key` | Реализовано |
-| Список диалогов | ☑️ `GET /conversations?skip&take` | 🔎 `GET /chat-api/conversations` | Teswirler: включено. Makalam: выключено |
-| История чата | 🔎 `GET /conversations/{id}/messages?take&cursor` | 🔎 `…/messages?limit&before_seq` | Как список |
-| Отправка ответа | ☑️ `POST /conversations/{id}/messages {content}` | 🔎 `POST …/messages {client_id, kind, text}` | Как список |
+| Список диалогов | ☑️ `GET /conversations?skip&take` | 🔎 `GET /chat-api/conversations?folder=primary/requests&cursor` (модуль API чата сайта; 403 без входа) | Включено на обоих |
+| История чата | 🔎 `GET /conversations/{id}/messages?take&cursor` | 🔎 `…/messages?limit&before_seq` → `{results, has_more_before}` | Включено на обоих |
+| Отправка ответа | ☑️ `POST /conversations/{id}/messages {content}` | 🔎 `POST …/messages {client_id, kind, text, reply_to_seq, attachment_ids}` + `X-Chat-User` | Включено на обоих |
+| Вложения, ответы, реакции в чате | 🔎 `attachmentUrl`+`attachmentType`, `parentMessage`, `reactions` | 🔎 `attachments[{url, thumb_url}]`, `reply_to`, `reactions` | Показываются |
+| Новый диалог из профиля | 🔎 `POST /conversations/with/{userId}` | 🔎 `POST /chat-api/conversations {username}` | Кнопка «Hat ýaz» |
 | Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
 | Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
 | Список уведомлений | ☑️ `GET /notifications?skip&take` (бот), `GET /notifications/unread-count` ✅ существует (401 без входа) | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` в root-loader | Локальные уведомления, см. ниже |
@@ -129,7 +137,14 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 \* Публикация в Teswirler использует тот же REST API и тот же токен, что и подтверждённые ботом эндпоинты.
 Сам вызов `POST /pikirler` с тестовым аккаунтом ещё не выполнялся, см. «Что осталось проверить».
 
-Маршруты записи Makalam можно включить для проверки только в DEBUG-сборке: «Hasaplar» → «Synag (DEBUG)» →
+**Чаты Makalam** раньше были выключены как непроверенные, поэтому в приложении вместо списка была заглушка.
+Теперь они работают через API чата самого сайта. Эндпоинты и поля взяты из его модуля `api-*.js`:
+`listConversations`, `listMessages`, `sendMessage`, `markRead`, `createConversation`. Записи сайт привязывает к
+пользователю заголовком `X-Chat-User` с числовым id. Веб-клиент берёт этот id из `sub` токена
+`POST /chat-api/realtime/token`, приложение делает так же. На ответ 409 `user_mismatch` приложение показывает
+понятную ошибку и запрашивает новый токен. С аккаунтом это ещё не проверялось.
+
+Публикацию постов в Makalam можно включить для проверки только в DEBUG-сборке: «Hasaplar» → «Synag (DEBUG)» →
 переключатель, затем перезапуск приложения. В Release они всегда выключены.
 
 ### Каких серверных интерфейсов не хватает
@@ -195,6 +210,18 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
   - следующая страница запрашивается за 6 строк до конца;
   - картинки: дисковый `URLCache` (400 МБ), уменьшение до размера на экране вне главного потока, кэш
     декодированных картинок и один запрос на URL (`ImagePipeline` вместо `AsyncImage`).
+- **Профили.** Нажатие на аватар, имя, @упоминание, автора репоста или ссылку вида `makalam.com/@user` /
+  `teswirler.com/@user` открывает профиль на сайте этого автора. В профиле есть обложка, аватар, описание,
+  счётчики, вкладки с бесконечной прокруткой, «Hat ýaz» (если у этого сайта есть вход и чат) и «Saýtda aç».
+  У закрытых профилей Makalam показывается замок.
+- **Медиа.** Раньше видео Teswirler (mp4 в `images` с `type: VIDEO`) отбрасывались при разборе. Теперь у видео
+  кадр-превью (`AVAssetImageGenerator`) и плеер на весь экран. Фото открываются в просмотрщике: листание,
+  масштабирование щипком и двойным касанием. Для плиток в ленте Makalam берётся уменьшенная версия
+  (`small.url`), а одиночное фото сохраняет свои пропорции. Под постом показываются опросы, цитаты, карточки
+  ссылок и футбольные матчи.
+- **Чат.** Разделители по дням, имя отправителя в группах, вложения (фото и видео открываются на весь экран),
+  цитата сообщения, на которое отвечают, реакции, удалённые сообщения, копирование. По аватару в шапке
+  открывается профиль собеседника.
 - **Уведомления.** Ни один сайт не отправляет push в iOS-приложения (таблица выше). Приложение само проверяет
   каждый аккаунт, в который выполнен вход: раз в минуту, пока оно открыто, и в фоне через
   `BGAppRefreshTask`, когда iOS выделит время. Обычно это раз в 15 минут и реже, а после принудительного
@@ -223,9 +250,9 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Проверка | Как | Результат |
 | --- | --- | --- |
 | Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
-| Синтаксис всех 36 Swift-файлов | `swiftc -parse` | OK |
+| Синтаксис всех 42 Swift-файлов | `swiftc -parse` | OK |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **39/39 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **49/49 пройдено** |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -236,6 +263,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | — ранжированная лента без рывков | `testRankedLateItemAboveScreenIsHeldUntilRevealed`, `testRankedSourceDoesNotHoldBackChronologicalOne`, `testLoadMoreFetchesRankedSourceInParallelWhenItsBufferIsLow` | ✅ |
 | — мгновенный старт | `testSnapshotIsShownUntilFirstPagesArrive` | ✅ |
 | — уведомления | `ActivityTests`: первая проверка ничего не объявляет, каждое новое — один раз, много — сворачиваются, сайты раздельно, разбор полей Teswirler и счётчиков Makalam | ✅ |
+| — профили, репосты, медиа, чат | `RichContentTests`: видео и опрос Teswirler, профиль Teswirler (e-mail не читается), профиль и вкладка репостов Makalam (живые ответы), цитаты, матч, уменьшенные фото, id чата из токена, поля сообщений обоих сайтов | ✅ |
 | — разбор реальных ответов | `ParsingTests` на сохранённых фикстурах обоих сайтов | ✅ |
 | Живые запросы через клиенты приложения | `LiveCheck` | **Все проверки пройдены**: по 20 постов на странице у каждого сайта; страница 2 без пересечений; пост с ответами; статьи с разбором HTML (45 и 29 блоков); склеенная лента из 119 постов (Makalam 39, Teswirler 80) отсортирована и без дублей; запись без сессии отклоняется локально, а маршруты Makalam выключены. Повтор после изменений: первые строки Pikirler за 1,2 с, Makalalar за 0,4 с (20 строк; раньше статьи ждали Makalam); за 4 догрузки 123 строки, 11 поздних постов Makalam ждут за плашкой; уведомления без входа не запрашиваются |
 | Задержки сайтов | `curl -w` по 3 раза | `makalam.com/_.data` 1,0–1,8 с, `api.teswirler.com/pikirler` 1,2–3,3 с, следующие страницы Makalam 1,3–2,2 с; страница 2 Makalam содержит посты новее страницы 1 |
@@ -247,7 +275,7 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 39 тестов внутри app-хоста.
+2. `xcodebuild … test`: те же 49 тестов внутри app-хоста.
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
@@ -255,6 +283,10 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
    - во вкладке Ýaz начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться;
    - прокрутка: быстро пролистать вниз на 5+ страниц и резко вернуться к самому верху, потянуть для обновления.
      Рывков быть не должно; при появлении «Ýene N ýazgy» нажать её: список наверху, посты на местах;
+   - профили: нажать на аватар, имя, @упоминание; во вкладке «Repostlar» профиля Makalam (например `@festus`)
+     должны быть чужие посты со строкой «… repost etdi»;
+   - медиа: пост Teswirler с видео (превью, воспроизведение), опрос, цитата в Makalam, листание и масштаб фото;
+   - чаты Makalam под своим аккаунтом: список, история, отправка, «Hat ýaz» из профиля;
    - перезапуск: лента показывается сразу из сохранённой копии с «Täzelenýär…», затем обновляется без дублей;
    - уведомления: «Hasaplar → Bildirişler», разрешить. Фоновую проверку можно вызвать на паузе отладчика:
      `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.pirnazar.teswirim.refresh"]`. На реальном устройстве проверить с тестовым аккаунтом:

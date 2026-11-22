@@ -3,6 +3,7 @@ import SwiftUI
 /// A pikir and its replies, loaded from the site the post belongs to.
 struct PostDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
     let item: FeedItem
 
     @State private var post: FeedItem?
@@ -18,6 +19,7 @@ struct PostDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
                     HStack(spacing: 10) {
                         AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
@@ -27,11 +29,15 @@ struct PostDetailView: View {
                             }
                             Text("@\(shown.author.username)").font(.system(size: 14)).foregroundStyle(Theme.muted)
                         }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
+                    .accessibilityAddTraits(.isButton)
                     if !shown.text.isEmpty {
-                        RichText(shown.text).font(.system(size: 17)).foregroundStyle(Theme.body).textSelection(.enabled)
+                        RichText(shown.text, site: shown.key.site).font(.system(size: 17)).foregroundStyle(Theme.body).textSelection(.enabled)
                     }
-                    if !shown.images.isEmpty { ImageGrid(images: shown.images) }
+                    PostAttachments(item: shown)
                     Text(RelativeTime.full(shown.publishedAt)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                     CountersRow(item: shown)
                 }
@@ -123,14 +129,17 @@ struct CommentsSection: View {
 }
 
 struct CommentRow: View {
+    @Environment(\.openRoute) private var openRoute
     let comment: Comment
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             AvatarView(url: comment.author.avatarURL, name: comment.author.displayName, size: 32)
+                .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(comment.author.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+                        .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
                     if let date = comment.createdAt {
                         Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                     }
@@ -138,7 +147,7 @@ struct CommentRow: View {
                 if let to = comment.replyToUsername {
                     Text(L10n.f("comment.replyTo", to)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
-                RichText(comment.text).font(.system(size: 15)).foregroundStyle(Theme.body)
+                RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
                 if !comment.images.isEmpty { ImageGrid(images: comment.images) }
                 HStack(spacing: 18) {
                     if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
@@ -160,6 +169,7 @@ struct CommentRow: View {
 /// Comments come from the site where the article is published.
 struct ArticleReaderView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
     let item: FeedItem
 
     @State private var detail: ArticleDetail?
@@ -195,7 +205,11 @@ struct ArticleReaderView: View {
                             }
                             Text(metaLine(shown)).font(.system(size: 14)).foregroundStyle(Theme.muted)
                         }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
+                    .accessibilityAddTraits(.isButton)
                     Hairline()
                     if let error {
                         VStack(spacing: 10) {

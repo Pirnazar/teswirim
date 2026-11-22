@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 /// One conversation. History and replies always go through the API of the conversation's own site,
 /// and the header shows which account the reply will be sent from.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
     let conversation: Conversation
 
     @State private var messages: [ChatMessage] = []
@@ -23,7 +25,7 @@ struct ChatView: View {
             Hairline()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 6) {
+                    LazyVStack(spacing: 4) {
                         if olderCursor != nil {
                             Button(L10n.t("chat.older")) { Task { await loadOlder() } }
                                 .buttonStyle(PillButtonStyle(kind: .secondary)).padding(8)
@@ -31,16 +33,31 @@ struct ChatView: View {
                         if let error {
                             Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(8)
                         }
-                        ForEach(messages) { message in
-                            MessageBubble(message: message) { Task { await resend(message) } }
-                                .id(message.id)
+                        if messages.isEmpty && !loading && error == nil {
+                            Text(L10n.t("chat.empty")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(32)
+                        }
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if let day = dayLabel(at: index) {
+                                Text(day).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Theme.surface, in: Capsule())
+                                    .padding(.vertical, 8)
+                            }
+                            MessageBubble(message: message, site: site,
+                                          showSender: isGroup && !message.isMine && startsRun(at: index)) {
+                                Task { await resend(message) }
+                            }
+                            .id(message.id)
                         }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
-                .onChange(of: messages.last?.id) { _, id in
-                    if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: messages.last?.id) { old, id in
+                    guard let id else { return }
+                    if old == nil { proxy.scrollTo(id, anchor: .bottom) } else { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
                 }
             }
             Hairline()
@@ -59,8 +76,32 @@ struct ChatView: View {
         }
     }
 
+    private var isGroup: Bool { conversation.peer == nil }
+
+    /// Date chip above the first message of each day.
+    private func dayLabel(at index: Int) -> String? {
+        guard let date = messages[index].createdAt else { return nil }
+        if index > 0, let previous = messages[index - 1].createdAt, Calendar.current.isDate(previous, inSameDayAs: date) {
+            return nil
+        }
+        if Calendar.current.isDateInToday(date) { return L10n.t("chat.today") }
+        if Calendar.current.isDateInYesterday(date) { return L10n.t("chat.yesterday") }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    /// First message of a run from the same sender (sender name is shown once per run in groups).
+    private func startsRun(at index: Int) -> Bool {
+        index == 0 || messages[index - 1].senderName != messages[index].senderName || messages[index - 1].isMine
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
+            if let peer = conversation.peer {
+                AvatarView(url: peer.avatarURL, name: peer.displayName, size: 28)
+                    .onTapGesture { openRoute(.profile(site, peer.username)) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(L10n.f("chat.openProfile", peer.displayName))
+            }
             SourceBadge(site: site)
             if let account = model.account(site) {
                 Text(L10n.f("chat.sendingAs", account.username, site.displayName))
@@ -192,24 +233,88 @@ struct ChatView: View {
 }
 
 struct MessageBubble: View {
+    @Environment(AppModel.self) private var model
     let message: ChatMessage
+    let site: Site
+    var showSender = false
     let retry: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(alignment: .bottom) {
             if message.isMine { Spacer(minLength: 48) }
             VStack(alignment: message.isMine ? .trailing : .leading, spacing: 3) {
-                Text(message.text)
-                    .font(.system(size: 15))
-                    .foregroundStyle(message.isMine ? Theme.onAccent : Theme.fg)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(message.isMine ? Theme.accent : Theme.surface, in: RoundedRectangle(cornerRadius: 18))
-                    .textSelection(.enabled)
+                if showSender, let name = message.senderName {
+                    Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
+                }
+                bubble
+                    .contextMenu {
+                        if !message.text.isEmpty && !message.isDeleted {
+                            Button { UIPasteboard.general.string = message.text } label: {
+                                Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
+                            }
+                        }
+                        ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, media in
+                            ShareLink(item: media.url) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                        }
+                    }
+                if !message.reactions.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(message.reactions, id: \.emoji) { reaction in
+                            Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji)
+                                .font(.system(size: 13))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(reaction.mine ? Theme.accent.opacity(0.18) : Theme.surface, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 status
             }
             if !message.isMine { Spacer(minLength: 48) }
         }
+    }
+
+    private var foreground: Color { message.isMine ? Theme.onAccent : Theme.fg }
+
+    private var bubble: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let reply = message.replyTo {
+                HStack(spacing: 6) {
+                    Rectangle().fill(message.isMine ? Theme.onAccent.opacity(0.6) : Theme.accent).frame(width: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let name = reply.senderName {
+                            Text(name).font(.system(size: 12, weight: .semibold))
+                        }
+                        Text(reply.text).font(.system(size: 13)).lineLimit(2)
+                    }
+                    .foregroundStyle(foreground.opacity(0.85))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if !message.attachments.isEmpty {
+                ForEach(Array(message.attachments.enumerated()), id: \.offset) { index, media in
+                    MediaTile(media: media, points: 240)
+                        .frame(width: 220, height: media.isVideo ? 140 : 220 / (media.aspectRatio ?? 1).clamped(0.6, 1.8))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .onTapGesture { model.showMedia(message.attachments, at: index) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(media.isVideo ? L10n.t("a11y.video") : L10n.t("a11y.image"))
+                }
+            }
+            if message.isDeleted {
+                Label(L10n.t("chat.deleted"), systemImage: "nosign").font(.system(size: 14).italic())
+                    .foregroundStyle(foreground.opacity(0.7))
+            } else if !message.text.isEmpty {
+                RichText(message.text, site: site)
+                    .font(.system(size: 15))
+                    .foregroundStyle(foreground)
+                    .tint(message.isMine ? Theme.onAccent : Theme.accent)
+            }
+        }
+        .padding(.horizontal, message.attachments.isEmpty ? 12 : 6)
+        .padding(.vertical, message.attachments.isEmpty ? 8 : 6)
+        .background(message.isMine ? Theme.accent : Theme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 
     @ViewBuilder
@@ -237,5 +342,10 @@ struct MessageBubble: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(Theme.muted)
+        .padding(.horizontal, 4)
     }
+}
+
+private extension CGFloat {
+    func clamped(_ low: CGFloat, _ high: CGFloat) -> CGFloat { Swift.min(Swift.max(self, low), high) }
 }

@@ -62,6 +62,9 @@ struct RootView: View {
         .sheet(isPresented: $model.showAccounts) {
             AccountsView()
         }
+        .fullScreenCover(item: $model.viewer) { item in
+            MediaViewer(media: item.media, start: item.index)
+        }
     }
 }
 

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// The two independent sources. Every identifier in the app is scoped by `Site`.
 public enum Site: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
@@ -49,8 +52,20 @@ public struct MediaImage: Hashable, Codable, Sendable {
     public var width: Int?
     public var height: Int?
     public var alt: String?
-    public init(url: URL, width: Int? = nil, height: Int? = nil, alt: String? = nil) {
+    /// `nil` means image (snapshots saved before videos were supported).
+    public var kind: MediaKind?
+    /// Smaller rendition for feed tiles (Makalam `small.url`).
+    public var thumbURL: URL?
+    public init(url: URL, width: Int? = nil, height: Int? = nil, alt: String? = nil,
+                kind: MediaKind? = nil, thumbURL: URL? = nil) {
         self.url = url; self.width = width; self.height = height; self.alt = alt
+        self.kind = kind; self.thumbURL = thumbURL
+    }
+    public var isVideo: Bool { kind == .video }
+    /// Width / height when the site sent both.
+    public var aspectRatio: CGFloat? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
     }
 }
 
@@ -80,6 +95,13 @@ public struct FeedItem: Identifiable, Hashable, Codable, Sendable {
     /// Site-specific reference to load the detail (Teswirler pikir id / blog slug, Makalam path).
     public var detailRef: String
     public var isReply: Bool
+    /// Shown because this user reposted it (Makalam `reposted_by`); `publishedAt` stays the post's own date.
+    public var repostedBy: Author?
+    public var repostedAt: Date?
+    public var quote: QuotedPost?
+    public var poll: Poll?
+    public var link: LinkPreview?
+    public var match: MatchCard?
 
     public init(key: ItemKey, kind: ContentKind, author: Author, publishedAt: Date, text: String,
                 title: String? = nil, coverURL: URL? = nil, images: [MediaImage] = [],
@@ -267,10 +289,19 @@ public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var seq: Int?
     public var clientID: String?
     public var delivery: Delivery
+    public var attachments: [MediaImage]
+    public var replyTo: ReplyPreview?
+    public var reactions: [Reaction]
+    public var isDeleted: Bool
+    public var senderUsername: String?
     public init(id: String, conversation: ConversationKey, text: String, createdAt: Date?, isMine: Bool,
-                senderName: String? = nil, seq: Int? = nil, clientID: String? = nil, delivery: Delivery = .sent) {
+                senderName: String? = nil, seq: Int? = nil, clientID: String? = nil, delivery: Delivery = .sent,
+                attachments: [MediaImage] = [], replyTo: ReplyPreview? = nil, reactions: [Reaction] = [],
+                isDeleted: Bool = false, senderUsername: String? = nil) {
         self.id = id; self.conversation = conversation; self.text = text; self.createdAt = createdAt
         self.isMine = isMine; self.senderName = senderName; self.seq = seq; self.clientID = clientID; self.delivery = delivery
+        self.attachments = attachments; self.replyTo = replyTo; self.reactions = reactions; self.isDeleted = isDeleted
+        self.senderUsername = senderUsername
     }
 }
 

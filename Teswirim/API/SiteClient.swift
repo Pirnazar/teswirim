@@ -31,10 +31,21 @@ public protocol SiteClient: AnyObject, Sendable {
 
     // Notifications (read-only; used for local alerts, the sites offer no push for native apps)
     func activity() async throws -> ActivitySummary
+
+    // Profiles (public)
+    func profile(username: String) async throws -> Profile
+    func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage
+    /// Opens (or creates) the conversation with this user.
+    func startConversation(with profile: Profile) async throws -> Conversation
 }
 
 public extension SiteClient {
     func activity() async throws -> ActivitySummary { throw APIError.notSupported("notif.unsupported") }
+    func profile(username: String) async throws -> Profile { throw APIError.notSupported("profile.unsupported") }
+    func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage {
+        throw APIError.notSupported("profile.unsupported")
+    }
+    func startConversation(with profile: Profile) async throws -> Conversation { throw APIError.notSupported("chat.start.unsupported") }
 }
 
 public enum ClientFactory {
