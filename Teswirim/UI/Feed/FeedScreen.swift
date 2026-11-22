@@ -25,7 +25,7 @@ struct FeedScreen: View {
                     RouteView(route: route)
                 }
         }
-        .routing { route in router.path.append(route) }
+        .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
     }
 }
 
@@ -145,6 +145,7 @@ struct FeedList: View {
 /// One feed row. The row opens its post with a tap gesture rather than a Button: in a `List` a Button
 /// swallows every tap in the row, while avatars, quotes, media and links need taps of their own.
 struct FeedRow: View {
+    @Environment(AppModel.self) private var model
     let item: FeedItem
     let open: () -> Void
 
@@ -156,6 +157,13 @@ struct FeedRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .accessibilityAddTraits(.isButton)
+        .task(id: item.key) {
+            // An article that stays on screen for a moment is loaded ahead of the tap.
+            guard item.kind == .article else { return }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            Task { await model.prefetchArticle(item) }
+        }
     }
 }
 
@@ -294,27 +302,38 @@ struct CompactLabelStyle: LabelStyle {
 struct RichText: View {
     let text: String
     let site: Site?
-    init(_ text: String, site: Site? = nil) { self.text = text; self.site = site }
+    /// Text drawn on the accent colour (own chat bubbles): links and mentions use the bubble's text colour,
+    /// underlined, instead of the accent colour that would vanish there.
+    var onAccent = false
+    init(_ text: String, site: Site? = nil, onAccent: Bool = false) {
+        self.text = text; self.site = site; self.onAccent = onAccent
+    }
 
-    var body: some View { Text(Self.attributed(text, site: site)) }
+    var body: some View { Text(Self.attributed(text, site: site, onAccent: onAccent)) }
 
-    static func attributed(_ text: String, site: Site? = nil) -> AttributedString {
+    static func attributed(_ text: String, site: Site? = nil, onAccent: Bool = false) -> AttributedString {
         var out = AttributedString(text)
+        let ns = text as NSString
+        var linkRanges: [NSRange] = []
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-            let ns = text as NSString
             for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 guard let url = match.url, let range = Range(match.range, in: out) else { continue }
+                linkRanges.append(match.range)
                 out[range].link = url
-                out[range].foregroundColor = Theme.accent
+                out[range].foregroundColor = onAccent ? Theme.onAccent : Theme.accent
+                out[range].underlineStyle = .single
             }
         }
-        if let regex = try? NSRegularExpression(pattern: "(?<![\\w@])[@#][\\p{L}\\p{N}_.]+") {
-            let ns = text as NSString
+        if let regex = try? NSRegularExpression(pattern: #"(?<![\w@/.])[@#][\p{L}\p{N}_.]+"#) {
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                guard let range = Range(match.range, in: out) else { continue }
+                // A @name inside a link (makalam.com/@name) stays part of that link.
+                guard !linkRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                      let range = Range(match.range, in: out) else { continue }
                 let token = ns.substring(with: match.range)
-                out[range].foregroundColor = token.hasPrefix("@") ? Theme.mention : Theme.accent
-                if token.hasPrefix("@"), let site,
+                let mention = token.hasPrefix("@")
+                out[range].foregroundColor = onAccent ? Theme.onAccent : (mention ? Theme.mention : Theme.accent)
+                if onAccent { out[range].inlinePresentationIntent = .stronglyEmphasized }
+                if mention, let site,
                    let link = AppLink.profile(site, String(token.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
                     out[range].link = link
                 }

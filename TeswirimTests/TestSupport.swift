@@ -38,6 +38,8 @@ final class FakeClient: SiteClient, @unchecked Sendable {
     var history: [ConversationKey: [ChatMessage]] = [:]
     private(set) var publishCalls: [PikirDraft] = []
     private(set) var sendCalls: [(String, ConversationKey)] = []
+    private(set) var replyCalls: [ReplyDraft] = []
+    private(set) var richSendCalls: [(OutgoingMessage, ConversationKey)] = []
     private(set) var pageCalls = 0
 
     init(site: Site, items: [FeedItem], pageSize: Int) {
@@ -47,6 +49,11 @@ final class FakeClient: SiteClient, @unchecked Sendable {
         self.capabilities = SiteCapabilities(login: .available, googleLogin: .unavailable("x"), publish: .available,
                                              photos: .available, chats: .available, textLimit: site == .makalam ? 500 : nil,
                                              maxImages: 4, maxImageBytes: nil, lostResponseCheck: "x")
+        capabilities.replies = .available
+        capabilities.replyImages = 1
+        capabilities.chatPhotos = true
+        capabilities.chatReplies = true
+        capabilities.chatMaxPhotos = 4
     }
 
     func pikirPage(cursor: String?) async throws -> SourcePage {
@@ -78,6 +85,18 @@ final class FakeClient: SiteClient, @unchecked Sendable {
 
     func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
         MessagePage(messages: history[conversation] ?? [], olderCursor: nil)
+    }
+
+    func reply(_ draft: ReplyDraft) async throws -> Comment? {
+        replyCalls.append(draft)
+        return Comment(key: ItemKey(site: site, id: "r\(replyCalls.count)"), author: Author(username: "me", name: "Me"),
+                       text: draft.text, createdAt: Date(), likeCount: nil, replyCount: nil, images: [])
+    }
+
+    func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        richSendCalls.append((message, conversation))
+        return ChatMessage(id: "srv-rich-\(richSendCalls.count)", conversation: conversation, text: message.text,
+                           createdAt: Date(), isMine: true, attachments: message.photos.map { _ in MediaImage(url: URL(string: "https://x.test/p.jpg")!) })
     }
 
     func send(_ text: String, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {

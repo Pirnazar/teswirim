@@ -16,7 +16,7 @@ struct ComposeScreen: View {
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
-        .routing { route in router.path.append(route) }
+        .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
     }
 }
 
@@ -245,25 +245,9 @@ struct ComposeForm: View {
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self),
                   let image = UIImage(data: data),
-                  let jpeg = Self.jpeg(image, maxBytes: model.compose.capabilities.maxImageBytes) else { continue }
+                  let jpeg = PhotoImport.jpeg(image, maxBytes: model.compose.capabilities.maxImageBytes) else { continue }
             model.compose.addPhoto(jpeg)
         }
         pickerItems = []
-    }
-
-    /// Re-encodes to JPEG (also strips location metadata) and shrinks to the site's size limit.
-    static func jpeg(_ image: UIImage, maxBytes: Int?) -> Data? {
-        var current = image
-        let longest = max(image.size.width, image.size.height)
-        if longest > 2048 {
-            let scale = 2048 / longest
-            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-            current = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        }
-        for quality in stride(from: 0.85, through: 0.35, by: -0.1) {
-            guard let data = current.jpegData(compressionQuality: quality) else { return nil }
-            if maxBytes == nil || data.count <= maxBytes! { return data }
-        }
-        return nil
     }
 }

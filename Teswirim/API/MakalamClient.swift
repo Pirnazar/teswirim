@@ -19,13 +19,14 @@ import FoundationNetworking
 /// Chats use the site's own chat API (`/chat-api/*`, the endpoints and fields of its `api-*.js` module),
 /// with the numeric chat user id from `POST /chat-api/realtime/token` in `X-Chat-User`.
 ///
-/// Publishing (`POST /posts/action {intent:create, key}`) and photo upload (`POST /posts/upload`) were
-/// reconstructed from the web client but not exercised with a test account, so they stay disabled unless
-/// `allowUnverifiedWrites` is set (DEBUG verification switch in the app).
+/// Posts and replies use the same calls as the site's composer: photos first go to `POST /posts/upload`
+/// (multipart `upload` → 201 `{id}`, 503 = busy, retried), then `POST /posts/action` with
+/// `{intent: "create", key, parent, posts: [{content, images: [{image: id, alt}], link_card_off}]}`
+/// (`parent` is the answered post; `key` de-duplicates retries, 409 = still in progress). The payload is the
+/// one built by the composer's `Ut(parent, posts, quote)` in the site's app shell.
 public actor MakalamClient: SiteClient {
     public nonisolated let site: Site = .makalam
     public nonisolated let capabilities: SiteCapabilities
-    private let allowUnverifiedWrites: Bool
 
     static let base = URL(string: "https://makalam.com")!
 
@@ -33,20 +34,24 @@ public actor MakalamClient: SiteClient {
     private let vault: SessionVault
     private var session: StoredSession
 
-    public init(vault: SessionVault, allowUnverifiedWrites: Bool) {
+    public init(vault: SessionVault) {
         self.vault = vault
-        self.allowUnverifiedWrites = allowUnverifiedWrites
-        let unverified: CapabilityStatus = allowUnverifiedWrites ? .available : .unverified("caps.makalam.unverified")
-        self.capabilities = SiteCapabilities(
+        var caps = SiteCapabilities(
             login: .available,
             googleLogin: .unavailable("caps.makalam.google"),
-            publish: unverified,
-            photos: unverified,
+            publish: .available,
+            photos: .available,
             chats: .available,
             textLimit: 500,          // root loader `postRules.post_max_length`
             maxImages: 6,            // `postRules.images_per_post`
             maxImageBytes: 10 * 1024 * 1024, // `postRules.post_image_max_size_mb`
             lostResponseCheck: "caps.makalam.lostcheck")
+        caps.replies = .available
+        caps.replyImages = 6         // replies are posts with the same rules
+        caps.chatPhotos = true       // `/chat-api/conversations/{id}/media`, message kind `images`
+        caps.chatReplies = true      // `reply_to_seq`
+        caps.chatMaxPhotos = 6
+        self.capabilities = caps
         let stored = vault.load() ?? StoredSession()
         self.session = stored
         if let cookies = stored.cookies { http.importCookies(cookies) }
@@ -116,7 +121,7 @@ public actor MakalamClient: SiteClient {
     }
 
     public func thread(for item: FeedItem) async throws -> PostThread {
-        let root = try await loader(item.detailRef)
+        let root = try await loader(item.detailRef, route: "routes/posts/thread")
         guard let data = TurboStream.routeData(root, route: "routes/posts/thread"),
               let thread = data["thread"] else { throw APIError.decoding("routes/posts/thread") }
         let post = thread["post"].flatMap { Self.item($0) } ?? item
@@ -138,7 +143,7 @@ public actor MakalamClient: SiteClient {
     }
 
     public func article(for item: FeedItem) async throws -> ArticleDetail {
-        let root = try await loader(item.detailRef)
+        let root = try await loader(item.detailRef, route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
               let article = data["article"] else { throw APIError.decoding("article") }
         var fresh = item
@@ -299,10 +304,6 @@ public actor MakalamClient: SiteClient {
         return session.account
     }
 
-    private func requireWrites() throws {
-        guard allowUnverifiedWrites else { throw APIError.notSupported("caps.makalam.unverified") }
-    }
-
     /// Mirrors the web sign-in form (`/login/`, React Router route `routes/login`, checked live):
     /// `csrfmiddlewaretoken`, the empty `website` honeypot from `bot-fields`, `username`, `password`.
     /// The action answers `{errors, wrongLogin, username, stamp, limit}` on failure and a redirect on success;
@@ -393,31 +394,55 @@ public actor MakalamClient: SiteClient {
     // MARK: - Writing (unverified)
 
     public func publish(_ draft: PikirDraft) async throws -> PublishOutcome {
-        try requireWrites()
         guard session.account != nil else { throw APIError.signInRequired }
-        var imageIDs: [JSONValue] = []
-        for (index, photo) in draft.photos.enumerated() {
-            imageIDs.append(.object(["image": try await uploadPhoto(photo, name: "photo-\(index + 1).jpg"), "alt": .string("")]))
-        }
-        let body: JSONValue = .object([
+        let json = try await createPost(text: draft.text, photos: draft.photos, parent: nil, key: draft.idempotencyKey)
+        if let post = json["posts"]?[0], let item = Self.item(post) { return .published(item) }
+        return .publishedWithoutItem
+    }
+
+    /// Reply to a post or to a reply (on Makalam a reply is a post whose `parent` is the answered post;
+    /// an article's discussion hangs on the article's post).
+    public func reply(_ draft: ReplyDraft) async throws -> Comment? {
+        guard session.account != nil else { throw APIError.signInRequired }
+        guard draft.target.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        let parent = draft.target.comment?.key.id ?? draft.target.threadPostID ?? draft.target.post.key.id
+        let json = try await createPost(text: draft.text, photos: draft.photos, parent: parent, key: draft.idempotencyKey)
+        return json["posts"]?[0].flatMap { Self.comment($0) }
+    }
+
+    static func createBody(text: String, imageIDs: [JSONValue], parent: String?, key: UUID) -> JSONValue {
+        .object([
             "intent": .string("create"),
             // Same key on every retry: the server de-duplicates creation by it (409 while in progress).
-            "key": .string(draft.idempotencyKey.uuidString.lowercased()),
-            "parent": .null,
-            "posts": .array([.object(["content": .string(draft.text), "images": .array(imageIDs), "link_card_off": .bool(false)])]),
+            "key": .string(key.uuidString.lowercased()),
+            "parent": parent.map { id in Int(id).map { .number(Double($0)) } ?? .string(id) } ?? .null,
+            "posts": .array([.object([
+                "content": .string(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "images": .array(imageIDs.map { .object(["image": $0, "alt": .string("")]) }),
+                "link_card_off": .bool(false),
+            ])]),
         ])
+    }
+
+    private func createPost(text: String, photos: [Data], parent: String?, key: UUID) async throws -> JSONValue {
+        var imageIDs: [JSONValue] = []
+        for (index, photo) in photos.enumerated() {
+            imageIDs.append(try await uploadPhoto(photo, name: "photo-\(index + 1).jpg"))
+        }
+        let body = Self.createBody(text: text, imageIDs: imageIDs, parent: parent, key: key)
         for attempt in 1...3 {
             var r = URLRequest.json("POST", Self.base.appendingPathComponent("posts/action"), body: body)
             addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/")
             let result = try await http.send(r)
             switch result.status {
             case 201, 200:
-                let json = (try? JSONValue(data: result.data)) ?? .null
-                if let post = json["posts"]?[0], let item = Self.item(post) { return .published(item) }
-                return .publishedWithoutItem
+                return (try? JSONValue(data: result.data)) ?? .null
             case 409 where attempt < 3:
                 try await Task.sleep(nanoseconds: 2_000_000_000)
-            case 401, 403:
+            // Same rule as the site: 401, or 403 without an error code, means the session is gone.
+            case 401:
+                throw APIError.signInRequired
+            case 403 where Self.chatErrorCode(result.data) == nil:
                 throw APIError.signInRequired
             default:
                 throw APIError.http(status: result.status, message: Self.detail(result.data))
@@ -448,9 +473,8 @@ public actor MakalamClient: SiteClient {
     }
 
     public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
-        try requireWrites()
         guard let username = session.account?.username else { return nil }
-        let root = try await loader("/@\(username.urlPathEscaped)/")
+        let root = try await loader("/@\(username.urlPathEscaped)/", route: "routes/profile-or-article")
         let posts = TurboStream.routeData(root, route: "routes/profile-or-article")?["posts"]?["items"]?.array ?? []
         let wanted = normalizedPostText(draft.text)
         return posts.compactMap { $0["post"] }.compactMap { Self.item($0) }.first {
@@ -463,11 +487,20 @@ public actor MakalamClient: SiteClient {
     /// Numeric chat user id the server binds writes to (`X-Chat-User`). The web client takes it from the
     /// `sub` claim of `POST /chat-api/realtime/token`; a wrong value is answered with 409 `user_mismatch`.
     private var chatUserID: Int?
+    private var chatUserTask: Task<Int, Error>?
 
+    /// One token request at a time, however many sends and uploads ask for the id.
     private func chatUser() async throws -> Int {
         if let chatUserID { return chatUserID }
-        let json = try await chatRequest("POST", "/realtime/token", bindUser: false)
-        guard let token = json["token"]?.text, let id = Self.jwtSubject(token) else { throw APIError.decoding("chat token") }
+        if let running = chatUserTask { return try await running.value }
+        let task = Task { () throws -> Int in
+            let json = try await self.chatRequest("POST", "/realtime/token", bindUser: false)
+            guard let token = json["token"]?.text, let id = Self.jwtSubject(token) else { throw APIError.decoding("chat token") }
+            return id
+        }
+        chatUserTask = task
+        defer { chatUserTask = nil }
+        let id = try await task.value
         chatUserID = id
         return id
     }
@@ -510,11 +543,17 @@ public actor MakalamClient: SiteClient {
     /// `GET /conversations?folder=primary|requests&cursor` → `{results, next}`. The first page also includes the
     /// first page of message requests, marked as such.
     public func conversations(cursor: String?) async throws -> ConversationPage {
-        var query = [URLQueryItem(name: "folder", value: "primary")]
-        if let cursor { query.append(.init(name: "cursor", value: cursor)) }
-        let json = try await chatRequest("GET", "/conversations", query: query)
+        var items = [URLQueryItem(name: "folder", value: "primary")]
+        if let cursor { items.append(.init(name: "cursor", value: cursor)) }
+        let query = items
+        // Both folders at once; the chat token for the first send is fetched meanwhile.
+        async let primary = chatRequest("GET", "/conversations", query: query)
+        async let requests = cursor == nil
+            ? try? chatRequest("GET", "/conversations", query: [.init(name: "folder", value: "requests")]) : nil
+        if chatUserID == nil { Task { _ = try? await self.chatUser() } }
+        let json = try await primary
         var list = json.listItems.compactMap { Self.conversation($0) }
-        if cursor == nil, let requests = try? await chatRequest("GET", "/conversations", query: [.init(name: "folder", value: "requests")]) {
+        if let requests = await requests {
             list += requests.listItems.compactMap { Self.conversation($0, isRequest: true) }
         }
         return ConversationPage(conversations: list, nextCursor: json["next"]?.text)
@@ -530,6 +569,7 @@ public actor MakalamClient: SiteClient {
             case "image": return L10n.t("chat.attachment.photo")
             case "video": return L10n.t("chat.attachment.video")
             case "voice", "audio": return L10n.t("chat.attachment.voice")
+            case "post": return L10n.t("chat.attachment.post")
             case .some(let kind) where kind != "text": return "[\(kind)]"
             default: return nil
             }
@@ -576,12 +616,18 @@ public actor MakalamClient: SiteClient {
             return ReplyPreview(senderName: (r["user"] ?? r["author"]).map { author($0).displayName }, text: body)
         }
         let user = j["user"] ?? j["author"]
-        return ChatMessage(id: id, conversation: conversation, text: deleted ? L10n.t("chat.deleted") : text,
+        var message = ChatMessage(id: id, conversation: conversation, text: deleted ? L10n.t("chat.deleted") : text,
                            createdAt: j["created"]?.date, isMine: j["mine"]?.bool ?? false,
                            senderName: user.map { author($0).displayName }, seq: seq, clientID: j["client_id"]?.text,
                            attachments: attachments, replyTo: reply,
                            reactions: Reaction.grouped(j["reactions"]?.array ?? [], me: nil),
                            isDeleted: deleted, senderUsername: user?["username"]?.text)
+        if !deleted {
+            message.linkCards = (j["link_cards"]?.array ?? []).compactMap { link($0) }
+            message.sharedPost = quote(j["post"])
+            if message.sharedPost != nil && message.text == "[post]" { message.text = "" }
+        }
+        return message
     }
 
     /// `client_id` makes the send idempotent on the server, so a retry after an uncertain outcome is safe.
@@ -599,6 +645,57 @@ public actor MakalamClient: SiteClient {
         return message
     }
 
+    /// Photos: each file goes to `POST /conversations/{id}/media` (multipart `file`, `kind=image`) and the message
+    /// is sent with kind `images` and their `attachment_ids`; a quoted message is `reply_to_seq`.
+    public func send(_ outgoing: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        var ids: [JSONValue] = []
+        for (index, photo) in outgoing.photos.enumerated() {
+            ids.append(try await uploadChatPhoto(photo, name: "photo-\(index + 1).jpg", to: conversation))
+        }
+        let body = Self.chatMessageBody(text: outgoing.text, clientID: clientID, attachmentIDs: ids, replyToSeq: outgoing.replyTo?.seq)
+        let json = try await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/messages", body: body)
+        guard var message = Self.message(json, in: conversation) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.clientID = message.clientID ?? clientID
+        message.delivery = .sent
+        return message
+    }
+
+    static func chatMessageBody(text: String, clientID: String, attachmentIDs: [JSONValue], replyToSeq: Int?) -> JSONValue {
+        .object([
+            "client_id": .string(clientID),
+            "kind": .string(attachmentIDs.isEmpty ? "text" : "images"),
+            "text": .string(text),
+            "reply_to_seq": replyToSeq.map { .number(Double($0)) } ?? .null,
+            "attachment_ids": .array(attachmentIDs),
+            "post_id": .null,
+        ])
+    }
+
+    private func uploadChatPhoto(_ jpeg: Data, name: String, to conversation: ConversationKey) async throws -> JSONValue {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var form = MultipartForm()
+        form.file("file", filename: name, mime: "image/jpeg", data: jpeg)
+        form.field("kind", "image")
+        let (type, body) = form.finish()
+        var r = URLRequest(url: URL(string: Self.base.absoluteString + "/chat-api/conversations/\(conversation.id.urlPathEscaped)/media")!)
+        r.httpMethod = "POST"
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue(String(try await chatUser()), forHTTPHeaderField: "X-Chat-User")
+        r.httpBody = body
+        let result = try await http.send(r)
+        if result.status == 401 || result.status == 403 { throw APIError.signInRequired }
+        if result.status == 409, Self.chatErrorCode(result.data) == "user_mismatch" {
+            chatUserID = nil
+            throw APIError.http(status: 409, message: L10n.t("chat.userMismatch"))
+        }
+        let json = try Self.json(result)
+        guard let id = json["id"] else { throw APIError.decoding("chat media") }
+        return id
+    }
+
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
         guard let seq = message?.seq else { return }
         _ = try? await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/read", body: .object(["seq": .number(Double(seq))]))
@@ -609,7 +706,7 @@ public actor MakalamClient: SiteClient {
     /// `GET /@{username}/_.data` (route `routes/profile-or-article`): `profile`, `privacy` and the first page
     /// of the tab. Other tabs: `?tab=replies|reposts`; next pages: `/feed/page/?source={tab}&username&cursor`.
     public func profile(username: String) async throws -> Profile {
-        let root = try await loader("/@\(username.urlPathEscaped)/")
+        let root = try await loader("/@\(username.urlPathEscaped)/", route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"),
               let profile = Self.profile(data) else { throw APIError.decoding("profile") }
         return profile
@@ -645,7 +742,8 @@ public actor MakalamClient: SiteClient {
             if feed["error"]?.bool == true { throw APIError.http(status: result.status, message: nil) }
             return Self.page(from: feed, kind: tab == .articles ? .article : nil)
         }
-        let root = try await loader("/@\(username.urlPathEscaped)/", query: tab == .posts ? nil : "tab=\(source)")
+        let root = try await loader("/@\(username.urlPathEscaped)/", query: tab == .posts ? nil : "tab=\(source)",
+                                    route: "routes/profile-or-article")
         guard let data = TurboStream.routeData(root, route: "routes/profile-or-article"), let posts = data["posts"] else {
             throw APIError.decoding("profile posts")
         }
@@ -687,8 +785,12 @@ public actor MakalamClient: SiteClient {
     // MARK: - Transport
 
     /// `path` is a canonical site path (`/`, `/@user/post/1`, `/slug-12/`).
-    func loader(_ path: String, query: String? = nil) async throws -> JSONValue {
-        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (query.map { "?" + $0 } ?? ""))!
+    /// `route` asks the server for that route's loader only (`_routes`, the single-fetch parameter the site's
+    /// client uses on revalidation): the root loader (user, counters, rules, trends) is skipped.
+    func loader(_ path: String, query: String? = nil, route: String? = nil) async throws -> JSONValue {
+        var params = query.map { [$0] } ?? []
+        if let route { params.append("_routes=" + (route.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? route)) }
+        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (params.isEmpty ? "" : "?" + params.joined(separator: "&")))!
         let result = try await http.send(.get(url, accept: "text/x-script"))
         guard (200..<300).contains(result.status) || result.status == 202 else {
             throw APIError.http(status: result.status, message: nil)

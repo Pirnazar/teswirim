@@ -13,6 +13,7 @@ struct TeswirimApp: App {
                 .task {
                     model.notifications.onOpen = { [model] target in model.open(target) }
                     await model.restoreSessions()
+                    await model.prewarm()
                 }
                 // While the app is open, check both accounts for new notifications every minute.
                 .task(id: scenePhase == .active) {
@@ -64,6 +65,9 @@ struct RootView: View {
         }
         .fullScreenCover(item: $model.viewer) { item in
             MediaViewer(media: item.media, start: item.index)
+        }
+        .sheet(item: $model.browser) { link in
+            SafariView(url: link.url).ignoresSafeArea()
         }
     }
 }

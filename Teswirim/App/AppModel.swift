@@ -2,11 +2,6 @@ import SwiftUI
 import UIKit
 import Observation
 
-/// DEBUG-only switch that enables Makalam write routes reconstructed from its web client.
-enum DevFlags {
-    static let unverifiedMakalamKey = "dev.allowUnverifiedMakalamWrites"
-}
-
 enum AppTab: String, Hashable, CaseIterable {
     case pikirler, makalalar, yaz, hatlar
 }
@@ -48,22 +43,16 @@ final class AppModel {
     var showAccounts = false
     /// Full-screen photo / video viewer.
     var viewer: MediaViewerItem?
+    /// In-app browser for web links that are not posts, articles or profiles of the two sites.
+    var browser: BrowserLink?
 
     func showMedia(_ media: [MediaImage], at index: Int) {
         guard media.indices.contains(index) else { return }
         viewer = MediaViewerItem(media: media, index: index)
     }
 
-    static var allowUnverifiedMakalam: Bool {
-        #if DEBUG
-        return UserDefaults.standard.bool(forKey: DevFlags.unverifiedMakalamKey)
-        #else
-        return false
-        #endif
-    }
-
     init() {
-        let clients = ClientFactory.make(store: KeychainStore(), allowUnverifiedWrites: AppModel.allowUnverifiedMakalam)
+        let clients = ClientFactory.make(store: KeychainStore())
         self.clients = clients
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let snapshots = FeedSnapshotStore(directory: support.appendingPathComponent("Feeds", isDirectory: true))
@@ -99,6 +88,39 @@ final class AppModel {
         accounts[site] = nil
         chats.clear(site)
         notifications.forget(site)
+    }
+
+    /// Right after launch: both feeds start together (they share Makalam's pages) and signed-in chats load,
+    /// so switching tabs shows content instead of a spinner.
+    func prewarm() async {
+        async let posts: Void = pikirler.start()
+        async let articles: Void = makalalar.start()
+        _ = await (posts, articles)
+        await chats.loadAll()
+    }
+
+    // MARK: Article prefetch
+
+    private var prefetched: [ItemKey: (at: Date, detail: ArticleDetail)] = [:]
+    private var prefetching: Set<ItemKey> = []
+    static let prefetchLifetime: TimeInterval = 300
+
+    /// Loads an article the reader is looking at in the list, so opening it is instant.
+    func prefetchArticle(_ item: FeedItem) async {
+        guard item.kind == .article, prefetchedArticle(item) == nil, !prefetching.contains(item.key),
+              prefetching.count < 2, let client = clients[item.key.site] else { return }
+        prefetching.insert(item.key)
+        defer { prefetching.remove(item.key) }
+        guard let detail = try? await client.article(for: item) else { return }
+        prefetched[item.key] = (Date(), detail)
+        if prefetched.count > 20, let oldest = prefetched.min(by: { $0.value.at < $1.value.at })?.key {
+            prefetched[oldest] = nil
+        }
+    }
+
+    func prefetchedArticle(_ item: FeedItem) -> ArticleDetail? {
+        guard let entry = prefetched[item.key], Date().timeIntervalSince(entry.at) < Self.prefetchLifetime else { return nil }
+        return entry.detail
     }
 
     /// App went to the background: keep the top of both feeds for an instant next launch.

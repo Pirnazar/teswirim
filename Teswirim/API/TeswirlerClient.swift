@@ -14,21 +14,28 @@ import FoundationNetworking
 ///    site's own web client.
 public actor TeswirlerClient: SiteClient {
     public nonisolated let site: Site = .teswirler
-    public nonisolated let capabilities = SiteCapabilities(
-        login: .available,
-        googleLogin: .unavailable("caps.teswirler.google"),
-        publish: .available,
-        photos: .available,
-        chats: .available,
-        textLimit: nil,
-        maxImages: 4,
-        maxImageBytes: 5 * 1024 * 1024,
-        lostResponseCheck: "caps.teswirler.lostcheck"
-    )
+    public nonisolated let capabilities: SiteCapabilities = {
+        var caps = SiteCapabilities(
+            login: .available,
+            googleLogin: .unavailable("caps.teswirler.google"),
+            publish: .available,
+            photos: .available,
+            chats: .available,
+            textLimit: nil,
+            maxImages: 4,
+            maxImageBytes: 5 * 1024 * 1024,
+            lostResponseCheck: "caps.teswirler.lostcheck")
+        // Comment form of the site: one optional image, `parentCommentId` for answers to a comment.
+        caps.replies = .available
+        caps.replyImages = 1
+        return caps
+    }()
 
     static let api = URL(string: "https://api.teswirler.com")!
     static let web = URL(string: "https://teswirler.com")!
     static let pageSize = 20
+    /// The API answers 50 posts as fast as 20 (measured), so the merged feed asks for more per round trip.
+    static let feedPageSize = 40
 
     private let http = SiteHTTP()
     private let vault: SessionVault
@@ -61,26 +68,32 @@ public actor TeswirlerClient: SiteClient {
                           oldestDate: raw.compactMap { $0["publishedAt"]?.date }.min())
     }
 
+    /// Post and its first replies are requested at the same time (two independent calls).
     public func thread(for item: FeedItem) async throws -> PostThread {
-        let detail = try await getData(path: "/pikirler/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
-        let post = Self.pikir(detail) ?? item
-        let replies = try await comments(path: "/pikirler/\(item.detailRef.urlPathEscaped)/comments", cursor: nil)
-        return PostThread(post: post, replies: replies)
+        async let detail = getData(path: "/pikirler/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
+        async let replies = comments(path: "/pikirler/\(item.detailRef.urlPathEscaped)/comments", cursor: nil)
+        let post = Self.pikir(try await detail) ?? item
+        return PostThread(post: post, replies: try await replies)
     }
 
     public func moreReplies(for item: FeedItem, cursor: String) async throws -> CommentPage {
         try await comments(path: "/pikirler/\(item.detailRef.urlPathEscaped)/comments", cursor: cursor)
     }
 
+    /// The article (by slug) and its first comments (by id, already known from the feed) load in parallel.
     public func article(for item: FeedItem) async throws -> ArticleDetail {
-        let data = try await getData(path: "/blogs/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
+        async let body = getData(path: "/blogs/\(item.detailRef.urlPathEscaped)", query: [], auth: false)
+        async let firstComments = try? comments(path: "/blogs/\(item.key.id.urlPathEscaped)/comments", cursor: nil)
+        let data = try await body
         let fresh = Self.blog(data) ?? item
-        return ArticleDetail(item: fresh, html: data["body"]?.string ?? "", embeddedComments: nil,
-                             commentsRef: data["id"]?.text ?? item.key.id)
+        let id = data["id"]?.text ?? item.key.id
+        let embedded = id == item.key.id ? await firstComments : nil
+        return ArticleDetail(item: fresh, html: data["body"]?.string ?? "", embeddedComments: embedded, commentsRef: id)
     }
 
     public func articleComments(_ detail: ArticleDetail, cursor: String?) async throws -> CommentPage {
-        try await comments(path: "/blogs/\(detail.commentsRef.urlPathEscaped)/comments", cursor: cursor)
+        if cursor == nil, let embedded = detail.embeddedComments { return embedded }
+        return try await comments(path: "/blogs/\(detail.commentsRef.urlPathEscaped)/comments", cursor: cursor)
     }
 
     private func comments(path: String, cursor: String?) async throws -> CommentPage {
@@ -94,7 +107,7 @@ public actor TeswirlerClient: SiteClient {
     }
 
     static func feedQuery(_ cursor: String?) -> [URLQueryItem] {
-        var q = [URLQueryItem(name: "take", value: String(pageSize)), URLQueryItem(name: "sort", value: "latest")]
+        var q = [URLQueryItem(name: "take", value: String(feedPageSize)), URLQueryItem(name: "sort", value: "latest")]
         if let cursor { q.append(URLQueryItem(name: "cursor", value: cursor)) }
         return q
     }
@@ -167,9 +180,12 @@ public actor TeswirlerClient: SiteClient {
 
     /// `GET /users/{username}` (public). Only public fields are mapped: the response also carries e-mail and
     /// birthday, which the app never reads or shows.
+    /// Profile and its first posts page load in parallel.
     public func profile(username: String) async throws -> Profile {
-        let j = try await getData(path: "/users/\(username.urlPathEscaped)", query: [], auth: session.accessToken != nil)
-        guard let profile = Self.profile(j) else { throw APIError.decoding("users") }
+        async let user = getData(path: "/users/\(username.urlPathEscaped)", query: [], auth: session.accessToken != nil)
+        async let posts = try? profileItems(username: username, tab: .posts, cursor: nil)
+        guard var profile = Self.profile(try await user) else { throw APIError.decoding("users") }
+        profile.firstPage = await posts
         return profile
     }
 
@@ -302,6 +318,24 @@ public actor TeswirlerClient: SiteClient {
         return url
     }
 
+    // MARK: - Replies
+
+    /// `POST /pikirler/{id}/comments` or `/blogs/{id}/comments` with the fields of the site's comment form:
+    /// `content`, `image` (URL from `/uploads?folder=teswirs`), `parentCommentId`, `mentionedUserIds`.
+    /// Not idempotent on the server: never retried automatically.
+    public func reply(_ draft: ReplyDraft) async throws -> Comment? {
+        guard session.account != nil else { throw APIError.signInRequired }
+        guard draft.target.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        var body: [String: JSONValue] = ["content": .string(draft.text), "mentionedUserIds": .array([])]
+        if let photo = draft.photos.first { body["image"] = .string(try await upload(photo, name: "reply.jpg")) }
+        if let parent = draft.target.comment { body["parentCommentId"] = .string(parent.key.id) }
+        let post = draft.target.post
+        let collection = post.kind == .article ? "blogs" : "pikirler"
+        let url = Self.api.appendingPathComponent(collection).appendingPathComponent(post.key.id).appendingPathComponent("comments")
+        let data = try await sendAuthorized(.json("POST", url, body: .object(body)))
+        return Self.comment(data)
+    }
+
     public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
         guard let username = session.account?.username else { return nil }
         let data = try await getData(path: "/pikirler/user/\(username.urlPathEscaped)",
@@ -414,14 +448,18 @@ public actor TeswirlerClient: SiteClient {
     /// and the unread state of the first conversations page.
     public func activity() async throws -> ActivitySummary {
         guard session.account != nil else { throw APIError.signInRequired }
-        let data = try await getData(path: "/notifications",
-                                     query: [.init(name: "skip", value: "0"), .init(name: "take", value: "20")], auth: true)
+        // Three independent calls, made at the same time.
+        async let list = getData(path: "/notifications",
+                                 query: [.init(name: "skip", value: "0"), .init(name: "take", value: "20")], auth: true)
+        async let counter = try? getData(path: "/notifications/unread-count", query: [], auth: true)
+        async let conversationPage = try? conversations(cursor: nil)
+        let data = try await list
         let recent = data.listItems.compactMap(Self.notification)
         var unread: Int? = recent.filter { !$0.isRead }.count
-        if let count = try? await getData(path: "/notifications/unread-count", query: [], auth: true) {
+        if let count = await counter {
             unread = count.int ?? count.first("count", "unreadCount", "unread", "total")?.int ?? unread
         }
-        let chats = try? await conversations(cursor: nil)
+        let chats = await conversationPage
         let unreadChats = chats.map { page in
             page.conversations.filter { ($0.unreadCount ?? 0) > 0 || $0.hasUnread == true }.count
         }

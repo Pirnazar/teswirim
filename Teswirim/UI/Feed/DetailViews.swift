@@ -11,6 +11,7 @@ struct PostDetailView: View {
     @State private var nextCursor: String?
     @State private var error: String?
     @State private var loading = false
+    @State private var replyingTo: Comment?
 
     private var client: SiteClient? { model.clients[item.key.site] }
 
@@ -18,6 +19,9 @@ struct PostDetailView: View {
         let shown = post ?? item
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if shown.isLinkStub && post == nil {
+                    LinkStubState(url: item.webURL, error: error, loading: loading) { Task { await load() } }
+                } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
                     HStack(spacing: 10) {
@@ -43,9 +47,10 @@ struct PostDetailView: View {
                 }
                 .padding(Theme.Metrics.rowPadding)
                 Hairline()
+                }
 
                 CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
-                                emptyKey: "post.noReplies") { Task { await loadMore() } } retry: { Task { await load() } }
+                                emptyKey: "post.noReplies", onReply: { replyingTo = $0 }) { Task { await loadMore() } } retry: { Task { await load() } }
             }
         }
         .background(Theme.bg)
@@ -59,6 +64,15 @@ struct PostDetailView: View {
         }
         .refreshable { await load() }
         .task { if post == nil { await load() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ReplyComposer(post: shown, replyingTo: $replyingTo) { reply in
+                if let reply, !replies.contains(where: { $0.key == reply.key }) {
+                    replies.append(reply)
+                } else {
+                    Task { await load() }
+                }
+            }
+        }
     }
 
     private func load() async {
@@ -97,6 +111,7 @@ struct CommentsSection: View {
     let loading: Bool
     let hasMore: Bool
     let emptyKey: String
+    var onReply: ((Comment) -> Void)? = nil
     let more: () -> Void
     let retry: () -> Void
 
@@ -111,7 +126,7 @@ struct CommentsSection: View {
                 .padding(Theme.Metrics.rowPadding)
             }
             ForEach(comments) { comment in
-                CommentRow(comment: comment)
+                CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
                 Hairline()
             }
             if loading {
@@ -131,6 +146,7 @@ struct CommentsSection: View {
 struct CommentRow: View {
     @Environment(\.openRoute) private var openRoute
     let comment: Comment
+    var onReply: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -147,11 +163,19 @@ struct CommentRow: View {
                 if let to = comment.replyToUsername {
                     Text(L10n.f("comment.replyTo", to)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
-                RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                if !comment.text.isEmpty {
+                    RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                }
                 if !comment.images.isEmpty { ImageGrid(images: comment.images) }
                 HStack(spacing: 18) {
                     if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
                     if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
+                    if let onReply {
+                        Button(L10n.t("reply.action"), action: onReply)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .labelStyle(CompactLabelStyle())
                 .font(.system(size: 12))
@@ -178,6 +202,7 @@ struct ArticleReaderView: View {
     @State private var commentsCursor: String?
     @State private var error: String?
     @State private var commentsError: String?
+    @State private var replyingTo: Comment?
     @State private var loadingComments = false
 
     private var client: SiteClient? { model.clients[item.key.site] }
@@ -214,7 +239,11 @@ struct ArticleReaderView: View {
                     if let error {
                         VStack(spacing: 10) {
                             Text(error).foregroundStyle(Theme.danger)
-                            Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                            HStack(spacing: 10) {
+                                Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                                Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: item.webURL) }
+                                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                            }
                         }
                         .frame(maxWidth: .infinity)
                     } else if detail == nil {
@@ -232,7 +261,8 @@ struct ArticleReaderView: View {
                         .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.fg)
                         .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 16).padding(.bottom, 4)
                     CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
-                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments") {
+                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments",
+                                    onReply: { replyingTo = $0 }) {
                         Task { await loadComments(more: true) }
                     } retry: { Task { await loadComments(more: false) } }
                 }
@@ -247,7 +277,27 @@ struct ArticleReaderView: View {
                     .accessibilityLabel(L10n.t("action.share"))
             }
         }
-        .task { if detail == nil { await load() } }
+        .task {
+            guard detail == nil else { return }
+            if let ready = model.prefetchedArticle(item) {
+                apply(ready)
+                await loadComments(more: false)
+            } else {
+                await load()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let detail {
+                ReplyComposer(post: detail.item, threadPostID: item.key.site == .makalam ? detail.commentsRef : nil,
+                              replyingTo: $replyingTo) { reply in
+                    if let reply, !comments.contains(where: { $0.key == reply.key }) {
+                        comments.append(reply)
+                    } else {
+                        Task { await load() } // fresh article data carries the current discussion
+                    }
+                }
+            }
+        }
     }
 
     private func metaLine(_ item: FeedItem) -> String {
@@ -259,14 +309,17 @@ struct ArticleReaderView: View {
     private func load() async {
         guard let client else { return }
         do {
-            let loaded = try await client.article(for: item)
-            blocks = HTMLBlocks.parse(loaded.html, baseURL: item.key.site.webBase)
-            detail = loaded
-            error = nil
+            apply(try await client.article(for: item))
             await loadComments(more: false)
         } catch {
             self.error = APIError.from(error).userMessage
         }
+    }
+
+    private func apply(_ loaded: ArticleDetail) {
+        blocks = HTMLBlocks.parse(loaded.html, baseURL: item.key.site.webBase)
+        detail = loaded
+        error = nil
     }
 
     private func loadComments(more: Bool) async {
@@ -356,5 +409,33 @@ struct ArticleBody: View {
             out += part
         }
         return out
+    }
+}
+
+/// Shown while a post or article opened from a link loads (only its address is known), with the site
+/// as a fallback if it cannot be loaded.
+struct LinkStubState: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model
+    let url: URL
+    let error: String?
+    let loading: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let error {
+                Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary))
+                    Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: url) }
+                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(40)
     }
 }

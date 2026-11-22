@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 /// One conversation. History and replies always go through the API of the conversation's own site,
 /// and the header shows which account the reply will be sent from.
@@ -14,10 +15,16 @@ struct ChatView: View {
     @State private var error: String?
     @State private var text = ""
     @State private var sending = false
+    @State private var photos: [Data] = []
+    @State private var picker: [PhotosPickerItem] = []
+    @State private var replyingTo: ChatMessage?
+    /// Photos and quote of messages still unsent, by client id, so "retry" resends the same content.
+    @State private var outbox: [String: OutgoingMessage] = [:]
     @FocusState private var focused: Bool
 
     private var site: Site { conversation.key.site }
     private var client: SiteClient? { model.clients[site] }
+    private var caps: SiteCapabilities? { client?.capabilities }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,7 +51,8 @@ struct ChatView: View {
                                     .padding(.vertical, 8)
                             }
                             MessageBubble(message: message, site: site,
-                                          showSender: isGroup && !message.isMine && startsRun(at: index)) {
+                                          showSender: isGroup && !message.isMine && startsRun(at: index),
+                                          onReply: canQuote(message) ? { replyingTo = message; focused = true } : nil) {
                                 Task { await resend(message) }
                             }
                             .id(message.id)
@@ -116,29 +124,76 @@ struct ChatView: View {
         .background(Theme.surface)
     }
 
+    /// Quoting needs the site's support and a stored message (Makalam quotes by `seq`).
+    private func canQuote(_ message: ChatMessage) -> Bool {
+        (caps?.chatReplies ?? false) && message.delivery == .sent && !message.isDeleted && (site != .makalam || message.seq != nil)
+    }
+
+    private var canSend: Bool {
+        !sending && model.account(site) != nil
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty)
+    }
+
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(L10n.f("chat.placeholder", site.displayName), text: $text, axis: .vertical)
-                .lineLimit(1...5)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
-                .focused($focused)
-            Button {
-                Task { await send() }
-            } label: {
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.accent, in: Circle())
+        VStack(alignment: .leading, spacing: 4) {
+            if let reply = replyingTo {
+                HStack(spacing: 8) {
+                    Rectangle().fill(Theme.accent).frame(width: 3, height: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(reply.isMine ? L10n.t("chat.replyToSelf") : L10n.f("chat.replyTo", reply.senderName ?? conversation.title))
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                        Text(reply.text.isEmpty ? L10n.t("chat.attachment.photo") : reply.text)
+                            .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { replyingTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityLabel(L10n.t("action.cancel"))
+                }
+                .padding(.horizontal, 4)
             }
-            .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.account(site) == nil)
-            .opacity(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
-            .accessibilityLabel(L10n.f("chat.send", site.displayName))
+            if !photos.isEmpty {
+                PendingPhotosStrip(photos: photos) { photos.remove(at: $0) }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                if let caps, caps.chatPhotos, model.account(site) != nil {
+                    PhotosPicker(selection: $picker, maxSelectionCount: max(1, caps.chatMaxPhotos - photos.count), matching: .images) {
+                        Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.accent)
+                            .frame(width: 36, height: 36)
+                    }
+                    .disabled(sending || photos.count >= caps.chatMaxPhotos)
+                    .accessibilityLabel(L10n.t("chat.addPhoto"))
+                }
+                TextField(L10n.f("chat.placeholder", site.displayName), text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
+                    .focused($focused)
+                Button {
+                    Task { await send() }
+                } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.onAccent)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.accent, in: Circle())
+                }
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
+                .accessibilityLabel(L10n.f("chat.send", site.displayName))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Theme.bg)
+        .onChange(of: picker) { _, items in
+            guard !items.isEmpty, let caps else { return }
+            Task {
+                let added = await PhotoImport.jpegs(items, maxBytes: caps.maxImageBytes)
+                photos = Array((photos + added).prefix(caps.chatMaxPhotos))
+                picker = []
+            }
+        }
     }
 
     // MARK: Loading
@@ -196,17 +251,34 @@ struct ChatView: View {
 
     private func send() async {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, !sending else { return }
+        guard canSend else { return }
         sending = true
+        let outgoing = OutgoingMessage(text: body, photos: photos, replyTo: replyingTo)
         text = ""
+        photos = []
+        replyingTo = nil
         let clientID = UUID().uuidString.lowercased()
-        let placeholder = ChatMessage(id: "local:\(clientID)", conversation: conversation.key, text: body, createdAt: Date(),
-                                      isMine: true, clientID: clientID, delivery: .sending)
-        messages.append(placeholder)
-        let result = await ChatSendCoordinator().send(body, to: conversation.key, clientID: clientID, using: model.clients)
-        replace(placeholderID: placeholder.id, with: result)
-        if result.delivery == .sent { model.chats.update(conversation.key, lastMessage: result, read: true) }
+        outbox[clientID] = outgoing
+        messages.append(placeholder(for: outgoing, clientID: clientID))
+        let result = await ChatSendCoordinator().send(outgoing, to: conversation.key, clientID: clientID, using: model.clients)
+        replace(placeholderID: "local:\(clientID)", with: result)
+        if result.delivery == .sent {
+            outbox[clientID] = nil
+            model.chats.update(conversation.key, lastMessage: result, read: true)
+        }
         sending = false
+    }
+
+    /// Local bubble while sending: the text, a photo count, and the quoted message.
+    private func placeholder(for outgoing: OutgoingMessage, clientID: String) -> ChatMessage {
+        var text = outgoing.text
+        if !outgoing.photos.isEmpty {
+            let photos = L10n.t("chat.attachment.photo") + (outgoing.photos.count > 1 ? " ×\(outgoing.photos.count)" : "")
+            text = text.isEmpty ? photos : photos + "\n" + text
+        }
+        return ChatMessage(id: "local:\(clientID)", conversation: conversation.key, text: text, createdAt: Date(),
+                           isMine: true, clientID: clientID, delivery: .sending,
+                           replyTo: outgoing.replyTo.map { ReplyPreview(senderName: $0.senderName, text: $0.text) })
     }
 
     private func resend(_ message: ChatMessage) async {
@@ -217,8 +289,10 @@ struct ChatView: View {
         replace(placeholderID: message.id, with: retry)
         // Makalam de-duplicates by client_id, so its retry reuses it; Teswirler gets a fresh attempt.
         let id = site == .makalam ? clientID : UUID().uuidString.lowercased()
-        let result = await ChatSendCoordinator().send(message.text, to: conversation.key, clientID: id, using: model.clients)
+        let outgoing = outbox[clientID] ?? OutgoingMessage(text: message.text)
+        let result = await ChatSendCoordinator().send(outgoing, to: conversation.key, clientID: id, using: model.clients)
         replace(placeholderID: retry.id, with: result)
+        if result.delivery == .sent { outbox[clientID] = nil }
         sending = false
     }
 
@@ -237,6 +311,7 @@ struct MessageBubble: View {
     let message: ChatMessage
     let site: Site
     var showSender = false
+    var onReply: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
@@ -248,6 +323,9 @@ struct MessageBubble: View {
                 }
                 bubble
                     .contextMenu {
+                        if let onReply {
+                            Button(action: onReply) { Label(L10n.t("reply.action"), systemImage: "arrowshape.turn.up.left") }
+                        }
                         if !message.text.isEmpty && !message.isDeleted {
                             Button { UIPasteboard.general.string = message.text } label: {
                                 Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
@@ -306,10 +384,21 @@ struct MessageBubble: View {
                 Label(L10n.t("chat.deleted"), systemImage: "nosign").font(.system(size: 14).italic())
                     .foregroundStyle(foreground.opacity(0.7))
             } else if !message.text.isEmpty {
-                RichText(message.text, site: site)
+                RichText(message.text, site: site, onAccent: message.isMine)
                     .font(.system(size: 15))
                     .foregroundStyle(foreground)
                     .tint(message.isMine ? Theme.onAccent : Theme.accent)
+            }
+            // Cards the site attached: link previews and a post shared into the chat.
+            ForEach(message.linkCards, id: \.url) { card in
+                LinkCardView(link: card)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+                    .frame(maxWidth: 260)
+            }
+            if let shared = message.sharedPost {
+                QuoteCard(quote: shared)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+                    .frame(maxWidth: 260)
             }
         }
         .padding(.horizontal, message.attachments.isEmpty ? 12 : 6)

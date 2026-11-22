@@ -1,4 +1,5 @@
 import SwiftUI
+import SafariServices
 
 /// Pushes a route on the navigation stack of the current tab. Set on every `NavigationStack`, so rows,
 /// avatars, quotes and @mentions deep inside a screen can open posts and profiles.
@@ -32,29 +33,54 @@ enum AppLink {
         return .profile(site, parts[1])
     }
 
-    /// Profile links of the two sites opened natively instead of in Safari.
+    /// Profiles, posts and articles of the two sites open natively instead of in a browser.
     static func route(forWeb url: URL) -> Route? {
-        guard let host = url.host?.lowercased() else { return nil }
-        let site: Site? = host.hasSuffix("makalam.com") ? .makalam : (host.hasSuffix("teswirler.com") ? .teswirler : nil)
-        guard let site else { return nil }
-        let parts = url.path.split(separator: "/").map(String.init)
-        guard parts.count == 1, parts[0].hasPrefix("@"), parts[0].count > 1 else { return nil }
-        return .profile(site, String(parts[0].dropFirst()))
+        switch SiteLink.parse(url) {
+        case .profile(let site, let username): return .profile(site, username)
+        case .post(let item): return .post(item)
+        case .article(let item): return .article(item)
+        case nil: return nil
+        }
     }
 }
 
 extension View {
-    /// Wires `openRoute` and in-app link handling for one navigation stack.
-    func routing(_ push: @escaping @MainActor (Route) -> Void) -> some View {
+    /// Wires `openRoute` and link handling for one navigation stack: links to the two sites open natively,
+    /// other web links in the in-app browser, everything else (mail, phone) with the system.
+    func routing(browse: @escaping @MainActor (URL) -> Void, _ push: @escaping @MainActor (Route) -> Void) -> some View {
         environment(\.openRoute, push)
             .environment(\.openURL, OpenURLAction { url in
                 if let route = AppLink.route(for: url) ?? AppLink.route(forWeb: url) {
                     push(route)
                     return .handled
                 }
+                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    browse(url)
+                    return .handled
+                }
                 return .systemAction
             })
     }
+}
+
+/// Web page shown in the in-app browser.
+struct BrowserLink: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// `SFSafariViewController`: reader mode, sharing, "open in Safari", and the app keeps its place.
+struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let controller = SFSafariViewController(url: url)
+        controller.preferredControlTintColor = UIColor(Theme.accent)
+        controller.dismissButtonStyle = .close
+        return controller
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
 
 /// Full-screen media viewer request (images and videos of one post or message).

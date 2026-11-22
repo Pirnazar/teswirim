@@ -37,6 +37,12 @@ public protocol SiteClient: AnyObject, Sendable {
     func profileItems(username: String, tab: ProfileTab, cursor: String?) async throws -> SourcePage
     /// Opens (or creates) the conversation with this user.
     func startConversation(with profile: Profile) async throws -> Conversation
+
+    // Replies and rich chat messages
+    /// Publishes a reply on the post's own site; returns the stored reply when the server sends it back.
+    func reply(_ draft: ReplyDraft) async throws -> Comment?
+    /// Sends text with photos and/or a quoted message. Plain text goes through `send`.
+    func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
 }
 
 public extension SiteClient {
@@ -46,15 +52,18 @@ public extension SiteClient {
         throw APIError.notSupported("profile.unsupported")
     }
     func startConversation(with profile: Profile) async throws -> Conversation { throw APIError.notSupported("chat.start.unsupported") }
+    func reply(_ draft: ReplyDraft) async throws -> Comment? { throw APIError.notSupported("reply.unsupported") }
+    func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard message.isPlainText else { throw APIError.notSupported("chat.photos.unsupported") }
+        return try await send(message.text, to: conversation, clientID: clientID)
+    }
 }
 
 public enum ClientFactory {
-    /// `allowUnverifiedWrites` turns on Makalam write paths that were reconstructed from the
-    /// web client but not yet exercised with a test account (DEBUG verification only).
-    public static func make(store: SecretStore, allowUnverifiedWrites: Bool = false) -> [Site: SiteClient] {
+    public static func make(store: SecretStore) -> [Site: SiteClient] {
         [
             .teswirler: TeswirlerClient(vault: SessionVault(store: store, site: .teswirler)),
-            .makalam: MakalamClient(vault: SessionVault(store: store, site: .makalam), allowUnverifiedWrites: allowUnverifiedWrites),
+            .makalam: MakalamClient(vault: SessionVault(store: store, site: .makalam)),
         ]
     }
 }

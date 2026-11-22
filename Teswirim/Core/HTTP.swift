@@ -59,6 +59,19 @@ public struct HTTPResult: Sendable {
     public var url: URL?
 }
 
+/// Coalesces concurrent identical requests into one.
+actor InFlightRequests {
+    private var tasks: [String: Task<HTTPResult, Error>] = [:]
+
+    func run(_ key: String, _ work: @escaping @Sendable () async throws -> HTTPResult) async throws -> HTTPResult {
+        if let running = tasks[key] { return try await running.value }
+        let task = Task { try await work() }
+        tasks[key] = task
+        defer { tasks[key] = nil }
+        return try await task.value
+    }
+}
+
 /// One isolated HTTP stack per site: its own ephemeral URLSession and cookie jar, so the two
 /// accounts never share cookies, caches or credentials.
 public final class SiteHTTP: @unchecked Sendable {
@@ -84,11 +97,25 @@ public final class SiteHTTP: @unchecked Sendable {
         self.userAgent = userAgent
     }
 
+    private let inFlight = InFlightRequests()
+
+    /// Identical GET requests running at the same time (two screens, a notification check and the chat list…)
+    /// share one network call. Writes are never shared.
     public func send(_ request: URLRequest) async throws -> HTTPResult {
         var request = request
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         }
+        let prepared = request
+        guard (prepared.httpMethod ?? "GET") == "GET", prepared.httpBody == nil, let url = prepared.url else {
+            return try await perform(prepared)
+        }
+        let key = [url.absoluteString, prepared.value(forHTTPHeaderField: "Authorization") ?? "",
+                   prepared.value(forHTTPHeaderField: "Accept") ?? ""].joined(separator: "|")
+        return try await inFlight.run(key) { try await self.perform(prepared) }
+    }
+
+    private func perform(_ request: URLRequest) async throws -> HTTPResult {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.uncertain }

@@ -154,6 +154,23 @@
         }
       }
     },
+    "action.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмена"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýatyr"
+          }
+        }
+      }
+    },
     "action.close": {
       "extractionState": "manual",
       "localizations": {
@@ -324,23 +341,6 @@
         }
       }
     },
-    "caps.makalam.unverified": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "У Makalam нет публичного API для публикации. Вход и сообщения работают через API сайта. Публикация постов идёт через внутренние веб-маршруты и ещё не проверена на тестовом аккаунте, поэтому временно отключена."
-          }
-        },
-        "tk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Makalam-yň çap etmek üçin açyk API-si ýok. Giriş we hatlar saýtyň API-si arkaly işleýär. Ýazgy çap etmek içki web-ýollar arkaly işleýär we synag hasaby bilen entek tassyklanmadyk, şonuň üçin wagtlaýyn öçürilen."
-          }
-        }
-      }
-    },
     "caps.row.chats": {
       "extractionState": "manual",
       "localizations": {
@@ -460,6 +460,23 @@
         }
       }
     },
+    "chat.addPhoto": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить фото"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Surat goş"
+          }
+        }
+      }
+    },
     "chat.attachment.photo": {
       "extractionState": "manual",
       "localizations": {
@@ -473,6 +490,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "📷 Surat"
+          }
+        }
+      }
+    },
+    "chat.attachment.post": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📝 Пост"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "📝 Ýazgy"
           }
         }
       }
@@ -579,6 +613,23 @@
         }
       }
     },
+    "chat.photos.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В чатах этого сайта нельзя отправить фото"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtyň hatlarynda surat iberip bolmaýar"
+          }
+        }
+      }
+    },
     "chat.placeholder": {
       "extractionState": "manual",
       "localizations": {
@@ -592,6 +643,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ arkaly hat"
+          }
+        }
+      }
+    },
+    "chat.removePhoto": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать фото"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suraty aýyr"
+          }
+        }
+      }
+    },
+    "chat.replyTo": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ: %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ jogap"
+          }
+        }
+      }
+    },
+    "chat.replyToSelf": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ на своё сообщение"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öz hatyňyza jogap"
           }
         }
       }
@@ -1276,57 +1378,6 @@
         }
       }
     },
-    "dev.header": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отладка (DEBUG)"
-          }
-        },
-        "tk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synag (DEBUG)"
-          }
-        }
-      }
-    },
-    "dev.unverifiedMakalam": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включить непроверенные маршруты записи Makalam"
-          }
-        },
-        "tk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tassyklanmadyk Makalam ýazgy ýollaryny aç"
-          }
-        }
-      }
-    },
-    "dev.unverifiedMakalam.footer": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Только для проверки на тестовом аккаунте. Применяется после перезапуска приложения."
-          }
-        },
-        "tk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diňe synag hasaby bilen barlamak üçin. Goşundy täzeden açylandan soň güýje girýär."
-          }
-        }
-      }
-    },
     "error.decoding": {
       "extractionState": "manual",
       "localizations": {
@@ -1527,6 +1578,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hemmesi"
+          }
+        }
+      }
+    },
+    "link.openInBrowser": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть в браузере"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brauzerde aç"
           }
         }
       }
@@ -2411,6 +2479,176 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu saýtda profili görüp bolmaýar"
+          }
+        }
+      }
+    },
+    "reply.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogap ber"
+          }
+        }
+      }
+    },
+    "reply.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пустой ответ"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogap boş"
+          }
+        }
+      }
+    },
+    "reply.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ в %@…"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ saýtynda jogap ýaz…"
+          }
+        }
+      }
+    },
+    "reply.send": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить ответ в %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ saýtynda jogap iber"
+          }
+        }
+      }
+    },
+    "reply.sent": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ добавлен"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogap goşuldy"
+          }
+        }
+      }
+    },
+    "reply.signIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы ответить, войдите в %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogap ýazmak üçin %@ saýtyna giriň"
+          }
+        }
+      }
+    },
+    "reply.to": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ @%@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "@%@ jogap berilýär"
+          }
+        }
+      }
+    },
+    "reply.tooManyPhotos": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В ответе не больше %d фото"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogapda iň köp %d surat bolup biler"
+          }
+        }
+      }
+    },
+    "reply.uncertain": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер не ответил. Ответы обновлены: проверьте, появился ли ваш."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serwer jogap bermedi. Jogaplar täzelendi: öz jogabyňyzy barlaň."
+          }
+        }
+      }
+    },
+    "reply.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом сайте нельзя ответить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtda jogap ýazyp bolmaýar"
           }
         }
       }
