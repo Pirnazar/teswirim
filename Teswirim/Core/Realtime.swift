@@ -27,6 +27,13 @@ public enum Centrifugo {
         #"{"id":\#(id),"subscribe":{"channel":\#(quote(channel)),"token":\#(quote(token))}}"#
     }
 
+    /// Personal channel `chat:user#{id}` (the `#` limits it to that user; no channel token needed).
+    public static func subscribe(id: Int, channel: String) -> String {
+        #"{"id":\#(id),"subscribe":{"channel":\#(quote(channel))}}"#
+    }
+
+    public static func userChannel(_ userID: String) -> String { "chat:user#\(userID)" }
+
     public static func publishTyping(id: Int, channel: String) -> String {
         #"{"id":\#(id),"publish":{"channel":\#(quote(channel)),"data":{"t":1}}}"#
     }
@@ -39,6 +46,8 @@ public enum Centrifugo {
         case reply(id: Int, error: String?)
         /// Someone published `{t: 1}` on a typing channel; `user` is the publisher's id when the server sends it.
         case typing(channel: String, user: String?)
+        /// Any other publication (new message, read, reaction… on my personal channel).
+        case publication(channel: String)
         case other
     }
 
@@ -48,9 +57,11 @@ public enum Centrifugo {
             let text = line.trimmingCharacters(in: .whitespaces)
             if text == "{}" { return .ping }
             guard let json = try? JSONValue(data: Data(text.utf8)) else { return .other }
-            if let push = json["push"], let channel = push["channel"]?.text, let pub = push["pub"],
-               pub["data"]?["t"]?.int == 1 {
-                return .typing(channel: channel, user: pub["info"]?["user"]?.text)
+            if let push = json["push"], let channel = push["channel"]?.text, let pub = push["pub"] {
+                if channel.hasPrefix("typing:") {
+                    return pub["data"]?["t"]?.int == 1 ? .typing(channel: channel, user: pub["info"]?["user"]?.text) : .other
+                }
+                return .publication(channel: channel)
             }
             if let id = json["id"]?.int {
                 return .reply(id: id, error: json["error"]?["message"]?.text ?? json["error"]?["code"]?.text)

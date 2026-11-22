@@ -3,6 +3,8 @@ import Foundation
 /// Image or video attached to a post or a chat message.
 public enum MediaKind: String, Codable, Hashable, Sendable {
     case image, video
+    /// Voice message (Makalam chat `kind: voice`)
+    case audio
 }
 
 /// A post quoted inside another post (Makalam `post.quote`).

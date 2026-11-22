@@ -631,8 +631,11 @@ public actor MakalamClient: SiteClient {
         let attachments: [MediaImage] = deleted ? [] : (j["attachments"]?.array ?? []).compactMap { a in
             guard let url = absolute(a["url"]?.text) else { return nil }
             let k = a["kind"]?.text ?? kind
-            return MediaImage(url: url, width: a["width"]?.int, height: a["height"]?.int,
-                              kind: k == "video" ? .video : .image, thumbURL: absolute(a["thumb_url"]?.text))
+            var media = MediaImage(url: url, width: a["width"]?.int, height: a["height"]?.int,
+                                   kind: k == "video" ? .video : (k == "voice" || k == "audio" ? .audio : .image),
+                                   thumbURL: absolute(a["thumb_url"]?.text))
+            media.durationMs = a["duration_ms"]?.int ?? j["voice_duration_ms"]?.int
+            return media
         }
         var text = j["text"]?.string ?? ""
         if text.isEmpty && attachments.isEmpty && !deleted && kind != "text" { text = "[\(kind)]" }

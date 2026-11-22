@@ -56,6 +56,8 @@ public struct MediaImage: Hashable, Codable, Sendable {
     public var kind: MediaKind?
     /// Smaller rendition for feed tiles (Makalam `small.url`).
     public var thumbURL: URL?
+    /// Length of a voice message, in milliseconds.
+    public var durationMs: Int?
     public init(url: URL, width: Int? = nil, height: Int? = nil, alt: String? = nil,
                 kind: MediaKind? = nil, thumbURL: URL? = nil) {
         self.url = url; self.width = width; self.height = height; self.alt = alt
