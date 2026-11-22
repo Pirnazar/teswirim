@@ -51,6 +51,9 @@ public actor MakalamClient: SiteClient {
         caps.chatPhotos = true       // `/chat-api/conversations/{id}/media`, message kind `images`
         caps.chatReplies = true      // `reply_to_seq`
         caps.chatMaxPhotos = 6
+        caps.chatDelete = true          // DELETE …/messages/{seq}
+        caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"] // POST …/messages/{seq}/reactions {emoji, on}
+        caps.chatTyping = true          // Centrifugo channel typing:{id}
         self.capabilities = caps
         let stored = vault.load() ?? StoredSession()
         self.session = stored
@@ -586,10 +589,17 @@ public actor MakalamClient: SiteClient {
 
     /// `GET /conversations/{id}/messages?limit&before_seq` → `{results, has_more_before}`.
     public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
-        var query = [URLQueryItem(name: "limit", value: "50")]
-        if let cursor { query.append(.init(name: "before_seq", value: cursor)) }
-        let json = try await chatRequest("GET", "/conversations/\(conversation.id.urlPathEscaped)/messages", query: query)
+        var items = [URLQueryItem(name: "limit", value: "50")]
+        if let cursor { items.append(.init(name: "before_seq", value: cursor)) }
+        let query = items
+        let path = "/conversations/\(conversation.id.urlPathEscaped)"
+        // `getConversation` carries `peer_read_seq`: my messages up to it are read (the site's "read" tick).
+        async let page = chatRequest("GET", path + "/messages", query: query)
+        async let detail = cursor == nil ? try? chatRequest("GET", path) : nil
+        let json = try await page
+        let peerRead = await detail.flatMap { ($0["conversation"] ?? $0)["peer_read_seq"]?.int }
         let messages = json.listItems.compactMap { Self.message($0, in: conversation) }
+            .map { message in message.readByPeer(peerRead.map { (message.seq ?? .max) <= $0 } ?? false) }
             .sorted { ($0.seq ?? 0) < ($1.seq ?? 0) }
         let older = (json["has_more_before"]?.bool == true) ? messages.first?.seq.map(String.init) : nil
         return MessagePage(messages: messages, olderCursor: older)
@@ -695,6 +705,36 @@ public actor MakalamClient: SiteClient {
         let json = try Self.json(result)
         guard let id = json["id"] else { throw APIError.decoding("chat media") }
         return id
+    }
+
+    /// `DELETE /chat-api/conversations/{id}/messages/{seq}` (the site deletes by sequence number).
+    public func deleteMessage(_ message: ChatMessage) async throws {
+        guard message.conversation.site == .makalam, let seq = message.seq else { throw APIError.notSupported("chat.action.unsupported") }
+        _ = try await chatRequest("DELETE", "/conversations/\(message.conversation.id.urlPathEscaped)/messages/\(seq)")
+    }
+
+    /// `POST /chat-api/conversations/{id}/messages/{seq}/reactions {emoji, on}` → `{reactions}`.
+    public func react(to message: ChatMessage, emoji: String, on: Bool) async throws -> [Reaction]? {
+        guard message.conversation.site == .makalam, let seq = message.seq else { throw APIError.notSupported("chat.action.unsupported") }
+        let json = try await chatRequest("POST", "/conversations/\(message.conversation.id.urlPathEscaped)/messages/\(seq)/reactions",
+                                         body: .object(["emoji": .string(emoji), "on": .bool(on)]))
+        return json["reactions"]?.array.map { Reaction.grouped($0, me: nil) }
+    }
+
+    /// Connection token (`POST /chat-api/realtime/token`) and channel token (`POST …/typing-token` →
+    /// `{channel, token}`), as the site's chat gets them before subscribing to `typing:{id}`.
+    public func typingCredentials(for conversation: ConversationKey) async throws -> TypingCredentials {
+        guard session.account != nil else { throw APIError.signInRequired }
+        async let connection = chatRequest("POST", "/realtime/token", bindUser: false)
+        async let typing = chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/typing-token")
+        let token = try await connection
+        let channel = try await typing
+        guard let connectionToken = token["token"]?.text, let user = Self.jwtSubject(connectionToken),
+              let channelName = channel["channel"]?.text, let channelToken = channel["token"]?.text else {
+            throw APIError.decoding("typing token")
+        }
+        return TypingCredentials(connectionToken: connectionToken, channel: channelName, channelToken: channelToken,
+                                 myUserID: String(user))
     }
 
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {

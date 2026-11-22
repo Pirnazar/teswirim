@@ -460,6 +460,40 @@
         }
       }
     },
+    "chat.action.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом сайте это действие недоступно"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtda bu hereketi edip bolmaýar"
+          }
+        }
+      }
+    },
+    "chat.actionFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось выполнить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýerine ýetirip bolmady"
+          }
+        }
+      }
+    },
     "chat.addPhoto": {
       "extractionState": "manual",
       "localizations": {
@@ -541,6 +575,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "🎤 Ses haty"
+          }
+        }
+      }
+    },
+    "chat.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poz"
+          }
+        }
+      }
+    },
+    "chat.deleteConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить сообщение? Его не увидите ни вы, ни собеседник."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hat pozulsynmy? Ony siz hem, gürrüňdeşiňiz hem görmez."
           }
         }
       }
@@ -783,6 +851,23 @@
         }
       }
     },
+    "chat.status.read": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прочитано"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okaldy"
+          }
+        }
+      }
+    },
     "chat.status.sending": {
       "extractionState": "manual",
       "localizations": {
@@ -847,6 +932,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Şu gün"
+          }
+        }
+      }
+    },
+    "chat.typing": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ печатает…"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ýazýar…"
           }
         }
       }

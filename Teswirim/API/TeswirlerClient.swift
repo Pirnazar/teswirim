@@ -34,6 +34,10 @@ public actor TeswirlerClient: SiteClient {
         caps.chatReplies = true
         caps.chatMaxPhotos = 1
         caps.chatMaxVideoBytes = 20 * 1024 * 1024
+        // Chat actions of the site: delete own message, the six quick reactions (MESSAGE_REACTIONS).
+        // There is no "typing…" on Teswirler.
+        caps.chatDelete = true
+        caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
         return caps
     }()
 
@@ -423,22 +427,45 @@ public actor TeswirlerClient: SiteClient {
 
     public func messages(in conversation: ConversationKey, olderThan cursor: String?) async throws -> MessagePage {
         let take = 30
-        var query = [URLQueryItem(name: "take", value: String(take))]
+        var items = [URLQueryItem(name: "take", value: String(take))]
         var skip = 0
         if let cursor {
-            if cursor.hasPrefix("skip:") { skip = Int(cursor.dropFirst(5)) ?? 0 } else { query.append(.init(name: "cursor", value: cursor)) }
+            if cursor.hasPrefix("skip:") { skip = Int(cursor.dropFirst(5)) ?? 0 } else { items.append(.init(name: "cursor", value: cursor)) }
         }
-        query.append(.init(name: "skip", value: String(skip)))
-        let data = try await getData(path: "/conversations/\(conversation.id.urlPathEscaped)/messages", query: query, auth: true)
+        items.append(.init(name: "skip", value: String(skip)))
+        let query = items
+        let path = "/conversations/\(conversation.id.urlPathEscaped)"
+        // The conversation itself carries when the other side last read it (`participants[].lastReadAt`);
+        // fetched at the same time as the messages.
+        async let page = getData(path: path + "/messages", query: query, auth: true)
+        async let detail = cursor == nil ? try? getData(path: path, query: [], auth: true) : nil
+        let data = try await page
         let rows = data.listItems
         let me = session.account?.userID
+        let peerReadAt = await detail.flatMap { Self.peerLastReadAt($0, me: me) }
         let messages = rows.compactMap { Self.message($0, in: conversation, me: me) }
+            .map { m -> ChatMessage in
+                var m = m
+                if m.isMine, let read = peerReadAt, let sent = m.createdAt, sent <= read { m.isReadByPeer = true }
+                return m
+            }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         let older: String?
         if let next = data["nextCursor"]?.text { older = next }
         else if data["hasMore"]?.bool ?? (rows.count >= take) { older = "skip:\(skip + rows.count)" }
         else { older = nil }
         return MessagePage(messages: messages, olderCursor: older)
+    }
+
+    /// Latest `lastReadAt` of the other participants (the site's chat moves read ticks up to it).
+    static func peerLastReadAt(_ conversation: JSONValue, me: String?) -> Date? {
+        let participants = conversation["participants"]?.array ?? []
+        let others = participants.filter { p in
+            let id = p["userId"]?.text ?? p["user"]?["id"]?.text ?? p["id"]?.text
+            return id != me
+        }
+        let dates = others.compactMap { $0.first("lastReadAt", "readAt")?.date }
+        return dates.max() ?? conversation.first("otherLastReadAt", "peerLastReadAt")?.date
     }
 
     /// Fields as the site's own `normalizeMessage`: `content`, `attachmentUrl` + `attachmentType` (IMAGE|VIDEO),
@@ -462,6 +489,7 @@ public actor TeswirlerClient: SiteClient {
                            attachments: attachments, replyTo: parent,
                            reactions: Reaction.grouped(j["reactions"]?.array ?? [], me: me),
                            isDeleted: deleted, senderUsername: j["sender"]?["username"]?.text)
+            .readByPeer(j["isRead"]?.bool == true || (j["readAt"].map { !$0.isNull } ?? false))
     }
 
     /// Not idempotent on the server: never retried automatically after an uncertain outcome.
@@ -473,6 +501,7 @@ public actor TeswirlerClient: SiteClient {
         message.isMine = true
         message.clientID = clientID
         message.delivery = .sent
+        if message.createdAt == nil { message.createdAt = Date() }
         return message
     }
 
@@ -493,6 +522,7 @@ public actor TeswirlerClient: SiteClient {
         message.isMine = true
         message.clientID = clientID
         message.delivery = .sent
+        if message.createdAt == nil { message.createdAt = Date() }
         return message
     }
 
@@ -503,6 +533,27 @@ public actor TeswirlerClient: SiteClient {
         if let parentMessageID { body["parentMessageId"] = .string(parentMessageID) }
         if let attachmentURL { body["attachmentUrl"] = .string(attachmentURL) }
         return .object(body)
+    }
+
+    /// `DELETE /conversations/{id}/messages/{messageId}` (the site's `deleteMessage`).
+    public func deleteMessage(_ message: ChatMessage) async throws {
+        guard message.conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(message.conversation.id)
+            .appendingPathComponent("messages").appendingPathComponent(message.id)
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        _ = try await sendAuthorized(request)
+    }
+
+    /// `PUT /conversations/{id}/messages/{messageId}/reaction {emoji}` (the site's `reactToMessage`; the same
+    /// emoji again takes it back). The new reactions come with the next history refresh.
+    public func react(to message: ChatMessage, emoji: String, on: Bool) async throws -> [Reaction]? {
+        guard message.conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(message.conversation.id)
+            .appendingPathComponent("messages").appendingPathComponent(message.id).appendingPathComponent("reaction")
+        let data = try await sendAuthorized(.json("PUT", url, body: .object(["emoji": .string(emoji)])))
+        let raw = data["reactions"]?.array ?? data.array
+        return raw.map { Reaction.grouped($0, me: session.account?.userID) }
     }
 
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {

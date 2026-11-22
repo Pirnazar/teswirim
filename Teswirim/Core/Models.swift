@@ -217,6 +217,10 @@ public struct SiteCapabilities: Sendable {
     /// Chat accepts videos (Teswirler: one mp4/mov up to `chatMaxVideoBytes`).
     public var chatVideos = false
     public var chatMaxVideoBytes: Int?
+    /// Own messages can be deleted; reactions can be set (with the site's quick set); "typing…" is available.
+    public var chatDelete = false
+    public var chatReactions: [String] = []
+    public var chatTyping = false
     public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
                 photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
                 maxImageBytes: Int?, lostResponseCheck: String) {
@@ -306,6 +310,9 @@ public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var senderUsername: String?
     /// Link cards the site attached to the message (Makalam `link_cards`).
     public var linkCards: [LinkPreview] = []
+    /// My message was seen by the other side (Teswirler `isRead` / participant `lastReadAt`,
+    /// Makalam `seq <= peer_read_seq`).
+    public var isReadByPeer = false
     /// A post shared into the chat (Makalam message kind `post`).
     public var sharedPost: QuotedPost?
     public init(id: String, conversation: ConversationKey, text: String, createdAt: Date?, isMine: Bool,
@@ -316,6 +323,15 @@ public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.isMine = isMine; self.senderName = senderName; self.seq = seq; self.clientID = clientID; self.delivery = delivery
         self.attachments = attachments; self.replyTo = replyTo; self.reactions = reactions; self.isDeleted = isDeleted
         self.senderUsername = senderUsername
+    }
+}
+
+extension ChatMessage {
+    /// The same message marked as read by the other side when `read` is true (only meaningful for my messages).
+    public func readByPeer(_ read: Bool) -> ChatMessage {
+        var copy = self
+        copy.isReadByPeer = copy.isReadByPeer || (read && isMine)
+        return copy
     }
 }
 

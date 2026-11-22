@@ -19,6 +19,10 @@ struct NotificationsScreen: View {
                     sourceStatus(site, store.states[site] ?? .idle)
                         .feedRow()
                 }
+                if store.isFirstLoading && items.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(28)
+                        .feedRow()
+                }
                 ForEach(items, id: \.key) { notification in
                     NotificationRow(notification: notification)
                         .contentShape(Rectangle())
@@ -71,11 +75,8 @@ struct NotificationsScreen: View {
             .padding(.horizontal, Theme.Metrics.rowPadding).padding(.vertical, 10)
         case .failed(let message):
             SourceErrorBanner(site: site, message: message) { Task { await model.notificationList.reload(site) } }
-        case .loading:
-            HStack(spacing: 8) { SourceBadge(site: site); ProgressView().controlSize(.small); Spacer() }
-                .padding(.horizontal, Theme.Metrics.rowPadding).padding(.vertical, 10)
-        case .idle, .loaded:
-            EmptyView()
+        case .idle, .loading, .loaded:
+            EmptyView() // loading is shown once for the whole list
         }
     }
 
