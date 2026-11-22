@@ -87,7 +87,6 @@ struct LoginView: View {
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(DevFlags.unverifiedMakalamKey) private var allowUnverifiedMakalam = false
 
     var body: some View {
         NavigationStack {
@@ -117,15 +116,6 @@ struct AccountsView: View {
                     }
                 }
                 NotificationsSection()
-                #if DEBUG
-                Section {
-                    Toggle(L10n.t("dev.unverifiedMakalam"), isOn: $allowUnverifiedMakalam)
-                } header: {
-                    Text(L10n.t("dev.header"))
-                } footer: {
-                    Text(L10n.t("dev.unverifiedMakalam.footer"))
-                }
-                #endif
             }
             .navigationTitle(L10n.t("accounts.title"))
             .navigationBarTitleDisplayMode(.inline)

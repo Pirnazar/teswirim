@@ -14,17 +14,22 @@ import FoundationNetworking
 ///    site's own web client.
 public actor TeswirlerClient: SiteClient {
     public nonisolated let site: Site = .teswirler
-    public nonisolated let capabilities = SiteCapabilities(
-        login: .available,
-        googleLogin: .unavailable("caps.teswirler.google"),
-        publish: .available,
-        photos: .available,
-        chats: .available,
-        textLimit: nil,
-        maxImages: 4,
-        maxImageBytes: 5 * 1024 * 1024,
-        lostResponseCheck: "caps.teswirler.lostcheck"
-    )
+    public nonisolated let capabilities: SiteCapabilities = {
+        var caps = SiteCapabilities(
+            login: .available,
+            googleLogin: .unavailable("caps.teswirler.google"),
+            publish: .available,
+            photos: .available,
+            chats: .available,
+            textLimit: nil,
+            maxImages: 4,
+            maxImageBytes: 5 * 1024 * 1024,
+            lostResponseCheck: "caps.teswirler.lostcheck")
+        // Comment form of the site: one optional image, `parentCommentId` for answers to a comment.
+        caps.replies = .available
+        caps.replyImages = 1
+        return caps
+    }()
 
     static let api = URL(string: "https://api.teswirler.com")!
     static let web = URL(string: "https://teswirler.com")!
@@ -300,6 +305,24 @@ public actor TeswirlerClient: SiteClient {
         let data = try await sendAuthorized(r)
         guard let url = data["url"]?.text ?? data.text else { throw APIError.decoding("upload") }
         return url
+    }
+
+    // MARK: - Replies
+
+    /// `POST /pikirler/{id}/comments` or `/blogs/{id}/comments` with the fields of the site's comment form:
+    /// `content`, `image` (URL from `/uploads?folder=teswirs`), `parentCommentId`, `mentionedUserIds`.
+    /// Not idempotent on the server: never retried automatically.
+    public func reply(_ draft: ReplyDraft) async throws -> Comment? {
+        guard session.account != nil else { throw APIError.signInRequired }
+        guard draft.target.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        var body: [String: JSONValue] = ["content": .string(draft.text), "mentionedUserIds": .array([])]
+        if let photo = draft.photos.first { body["image"] = .string(try await upload(photo, name: "reply.jpg")) }
+        if let parent = draft.target.comment { body["parentCommentId"] = .string(parent.key.id) }
+        let post = draft.target.post
+        let collection = post.kind == .article ? "blogs" : "pikirler"
+        let url = Self.api.appendingPathComponent(collection).appendingPathComponent(post.key.id).appendingPathComponent("comments")
+        let data = try await sendAuthorized(.json("POST", url, body: .object(body)))
+        return Self.comment(data)
     }
 
     public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {

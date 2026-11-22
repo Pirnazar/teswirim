@@ -11,6 +11,7 @@ struct PostDetailView: View {
     @State private var nextCursor: String?
     @State private var error: String?
     @State private var loading = false
+    @State private var replyingTo: Comment?
 
     private var client: SiteClient? { model.clients[item.key.site] }
 
@@ -45,7 +46,7 @@ struct PostDetailView: View {
                 Hairline()
 
                 CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
-                                emptyKey: "post.noReplies") { Task { await loadMore() } } retry: { Task { await load() } }
+                                emptyKey: "post.noReplies", onReply: { replyingTo = $0 }) { Task { await loadMore() } } retry: { Task { await load() } }
             }
         }
         .background(Theme.bg)
@@ -59,6 +60,15 @@ struct PostDetailView: View {
         }
         .refreshable { await load() }
         .task { if post == nil { await load() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ReplyComposer(post: shown, replyingTo: $replyingTo) { reply in
+                if let reply, !replies.contains(where: { $0.key == reply.key }) {
+                    replies.append(reply)
+                } else {
+                    Task { await load() }
+                }
+            }
+        }
     }
 
     private func load() async {
@@ -97,6 +107,7 @@ struct CommentsSection: View {
     let loading: Bool
     let hasMore: Bool
     let emptyKey: String
+    var onReply: ((Comment) -> Void)? = nil
     let more: () -> Void
     let retry: () -> Void
 
@@ -111,7 +122,7 @@ struct CommentsSection: View {
                 .padding(Theme.Metrics.rowPadding)
             }
             ForEach(comments) { comment in
-                CommentRow(comment: comment)
+                CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
                 Hairline()
             }
             if loading {
@@ -131,6 +142,7 @@ struct CommentsSection: View {
 struct CommentRow: View {
     @Environment(\.openRoute) private var openRoute
     let comment: Comment
+    var onReply: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -147,11 +159,19 @@ struct CommentRow: View {
                 if let to = comment.replyToUsername {
                     Text(L10n.f("comment.replyTo", to)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
-                RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                if !comment.text.isEmpty {
+                    RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                }
                 if !comment.images.isEmpty { ImageGrid(images: comment.images) }
                 HStack(spacing: 18) {
                     if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
                     if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
+                    if let onReply {
+                        Button(L10n.t("reply.action"), action: onReply)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .labelStyle(CompactLabelStyle())
                 .font(.system(size: 12))
@@ -178,6 +198,7 @@ struct ArticleReaderView: View {
     @State private var commentsCursor: String?
     @State private var error: String?
     @State private var commentsError: String?
+    @State private var replyingTo: Comment?
     @State private var loadingComments = false
 
     private var client: SiteClient? { model.clients[item.key.site] }
@@ -232,7 +253,8 @@ struct ArticleReaderView: View {
                         .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.fg)
                         .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 16).padding(.bottom, 4)
                     CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
-                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments") {
+                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments",
+                                    onReply: { replyingTo = $0 }) {
                         Task { await loadComments(more: true) }
                     } retry: { Task { await loadComments(more: false) } }
                 }
@@ -248,6 +270,18 @@ struct ArticleReaderView: View {
             }
         }
         .task { if detail == nil { await load() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let detail {
+                ReplyComposer(post: detail.item, threadPostID: item.key.site == .makalam ? detail.commentsRef : nil,
+                              replyingTo: $replyingTo) { reply in
+                    if let reply, !comments.contains(where: { $0.key == reply.key }) {
+                        comments.append(reply)
+                    } else {
+                        Task { await load() } // fresh article data carries the current discussion
+                    }
+                }
+            }
+        }
     }
 
     private func metaLine(_ item: FeedItem) -> String {

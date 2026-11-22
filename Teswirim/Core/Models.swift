@@ -207,6 +207,13 @@ public struct SiteCapabilities: Sendable {
     public var maxImages: Int
     public var maxImageBytes: Int?
     public var lostResponseCheck: String
+    /// Replies to posts (and to replies): how many photos one reply may carry (0 = text only).
+    public var replies: CapabilityStatus = .unavailable("reply.unsupported")
+    public var replyImages: Int = 0
+    /// Chat extras the site's API accepts when sending.
+    public var chatPhotos = false
+    public var chatReplies = false
+    public var chatMaxPhotos = 0
     public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
                 photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
                 maxImageBytes: Int?, lostResponseCheck: String) {

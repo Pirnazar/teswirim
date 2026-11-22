@@ -2,11 +2,6 @@ import SwiftUI
 import UIKit
 import Observation
 
-/// DEBUG-only switch that enables Makalam write routes reconstructed from its web client.
-enum DevFlags {
-    static let unverifiedMakalamKey = "dev.allowUnverifiedMakalamWrites"
-}
-
 enum AppTab: String, Hashable, CaseIterable {
     case pikirler, makalalar, yaz, hatlar
 }
@@ -54,16 +49,8 @@ final class AppModel {
         viewer = MediaViewerItem(media: media, index: index)
     }
 
-    static var allowUnverifiedMakalam: Bool {
-        #if DEBUG
-        return UserDefaults.standard.bool(forKey: DevFlags.unverifiedMakalamKey)
-        #else
-        return false
-        #endif
-    }
-
     init() {
-        let clients = ClientFactory.make(store: KeychainStore(), allowUnverifiedWrites: AppModel.allowUnverifiedMakalam)
+        let clients = ClientFactory.make(store: KeychainStore())
         self.clients = clients
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let snapshots = FeedSnapshotStore(directory: support.appendingPathComponent("Feeds", isDirectory: true))

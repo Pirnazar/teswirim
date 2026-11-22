@@ -140,8 +140,8 @@ func main() async {
     } catch { check("teswirler publish without session refused", (error as? APIError) == .signInRequired) }
     do {
         _ = try await makalam.publish(PikirDraft(site: .makalam, text: "test"))
-        check("makalam unverified publish disabled", false)
-    } catch { check("makalam unverified publish disabled", (error as? APIError) == .notSupported("caps.makalam.unverified")) }
+        check("makalam publish without session refused", false)
+    } catch { check("makalam publish without session refused", (error as? APIError) == .signInRequired) }
     do {
         _ = try await teswirler.conversations(cursor: nil)
         check("teswirler chats need session", false)

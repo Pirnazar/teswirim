@@ -71,6 +71,12 @@ public struct ChatSendCoordinator: Sendable {
 
     public func send(_ text: String, to conversation: ConversationKey, clientID: String,
                      using clients: [Site: SiteClient], now: Date = Date()) async -> ChatMessage {
+        await send(OutgoingMessage(text: text), to: conversation, clientID: clientID, using: clients, now: now)
+    }
+
+    public func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String,
+                     using clients: [Site: SiteClient], now: Date = Date()) async -> ChatMessage {
+        let text = message.text
         var pending = ChatMessage(id: "local:\(clientID)", conversation: conversation, text: text, createdAt: now,
                                   isMine: true, clientID: clientID, delivery: .sending)
         guard let client = clients[conversation.site], client.site == conversation.site else {
@@ -78,7 +84,9 @@ public struct ChatSendCoordinator: Sendable {
             return pending
         }
         do {
-            var sent = try await client.send(text, to: conversation, clientID: clientID)
+            var sent = message.isPlainText
+                ? try await client.send(text, to: conversation, clientID: clientID)
+                : try await client.send(message, to: conversation, clientID: clientID)
             sent.clientID = clientID
             sent.delivery = .sent
             return sent

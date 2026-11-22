@@ -19,13 +19,14 @@ import FoundationNetworking
 /// Chats use the site's own chat API (`/chat-api/*`, the endpoints and fields of its `api-*.js` module),
 /// with the numeric chat user id from `POST /chat-api/realtime/token` in `X-Chat-User`.
 ///
-/// Publishing (`POST /posts/action {intent:create, key}`) and photo upload (`POST /posts/upload`) were
-/// reconstructed from the web client but not exercised with a test account, so they stay disabled unless
-/// `allowUnverifiedWrites` is set (DEBUG verification switch in the app).
+/// Posts and replies use the same calls as the site's composer: photos first go to `POST /posts/upload`
+/// (multipart `upload` → 201 `{id}`, 503 = busy, retried), then `POST /posts/action` with
+/// `{intent: "create", key, parent, posts: [{content, images: [{image: id, alt}], link_card_off}]}`
+/// (`parent` is the answered post; `key` de-duplicates retries, 409 = still in progress). The payload is the
+/// one built by the composer's `Ut(parent, posts, quote)` in the site's app shell.
 public actor MakalamClient: SiteClient {
     public nonisolated let site: Site = .makalam
     public nonisolated let capabilities: SiteCapabilities
-    private let allowUnverifiedWrites: Bool
 
     static let base = URL(string: "https://makalam.com")!
 
@@ -33,20 +34,24 @@ public actor MakalamClient: SiteClient {
     private let vault: SessionVault
     private var session: StoredSession
 
-    public init(vault: SessionVault, allowUnverifiedWrites: Bool) {
+    public init(vault: SessionVault) {
         self.vault = vault
-        self.allowUnverifiedWrites = allowUnverifiedWrites
-        let unverified: CapabilityStatus = allowUnverifiedWrites ? .available : .unverified("caps.makalam.unverified")
-        self.capabilities = SiteCapabilities(
+        var caps = SiteCapabilities(
             login: .available,
             googleLogin: .unavailable("caps.makalam.google"),
-            publish: unverified,
-            photos: unverified,
+            publish: .available,
+            photos: .available,
             chats: .available,
             textLimit: 500,          // root loader `postRules.post_max_length`
             maxImages: 6,            // `postRules.images_per_post`
             maxImageBytes: 10 * 1024 * 1024, // `postRules.post_image_max_size_mb`
             lostResponseCheck: "caps.makalam.lostcheck")
+        caps.replies = .available
+        caps.replyImages = 6         // replies are posts with the same rules
+        caps.chatPhotos = true       // `/chat-api/conversations/{id}/media`, message kind `images`
+        caps.chatReplies = true      // `reply_to_seq`
+        caps.chatMaxPhotos = 6
+        self.capabilities = caps
         let stored = vault.load() ?? StoredSession()
         self.session = stored
         if let cookies = stored.cookies { http.importCookies(cookies) }
@@ -299,10 +304,6 @@ public actor MakalamClient: SiteClient {
         return session.account
     }
 
-    private func requireWrites() throws {
-        guard allowUnverifiedWrites else { throw APIError.notSupported("caps.makalam.unverified") }
-    }
-
     /// Mirrors the web sign-in form (`/login/`, React Router route `routes/login`, checked live):
     /// `csrfmiddlewaretoken`, the empty `website` honeypot from `bot-fields`, `username`, `password`.
     /// The action answers `{errors, wrongLogin, username, stamp, limit}` on failure and a redirect on success;
@@ -393,31 +394,55 @@ public actor MakalamClient: SiteClient {
     // MARK: - Writing (unverified)
 
     public func publish(_ draft: PikirDraft) async throws -> PublishOutcome {
-        try requireWrites()
         guard session.account != nil else { throw APIError.signInRequired }
-        var imageIDs: [JSONValue] = []
-        for (index, photo) in draft.photos.enumerated() {
-            imageIDs.append(.object(["image": try await uploadPhoto(photo, name: "photo-\(index + 1).jpg"), "alt": .string("")]))
-        }
-        let body: JSONValue = .object([
+        let json = try await createPost(text: draft.text, photos: draft.photos, parent: nil, key: draft.idempotencyKey)
+        if let post = json["posts"]?[0], let item = Self.item(post) { return .published(item) }
+        return .publishedWithoutItem
+    }
+
+    /// Reply to a post or to a reply (on Makalam a reply is a post whose `parent` is the answered post;
+    /// an article's discussion hangs on the article's post).
+    public func reply(_ draft: ReplyDraft) async throws -> Comment? {
+        guard session.account != nil else { throw APIError.signInRequired }
+        guard draft.target.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        let parent = draft.target.comment?.key.id ?? draft.target.threadPostID ?? draft.target.post.key.id
+        let json = try await createPost(text: draft.text, photos: draft.photos, parent: parent, key: draft.idempotencyKey)
+        return json["posts"]?[0].flatMap { Self.comment($0) }
+    }
+
+    static func createBody(text: String, imageIDs: [JSONValue], parent: String?, key: UUID) -> JSONValue {
+        .object([
             "intent": .string("create"),
             // Same key on every retry: the server de-duplicates creation by it (409 while in progress).
-            "key": .string(draft.idempotencyKey.uuidString.lowercased()),
-            "parent": .null,
-            "posts": .array([.object(["content": .string(draft.text), "images": .array(imageIDs), "link_card_off": .bool(false)])]),
+            "key": .string(key.uuidString.lowercased()),
+            "parent": parent.map { id in Int(id).map { .number(Double($0)) } ?? .string(id) } ?? .null,
+            "posts": .array([.object([
+                "content": .string(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "images": .array(imageIDs.map { .object(["image": $0, "alt": .string("")]) }),
+                "link_card_off": .bool(false),
+            ])]),
         ])
+    }
+
+    private func createPost(text: String, photos: [Data], parent: String?, key: UUID) async throws -> JSONValue {
+        var imageIDs: [JSONValue] = []
+        for (index, photo) in photos.enumerated() {
+            imageIDs.append(try await uploadPhoto(photo, name: "photo-\(index + 1).jpg"))
+        }
+        let body = Self.createBody(text: text, imageIDs: imageIDs, parent: parent, key: key)
         for attempt in 1...3 {
             var r = URLRequest.json("POST", Self.base.appendingPathComponent("posts/action"), body: body)
             addCSRF(&r, token: http.cookieValue("csrftoken", for: Self.base), referer: "/")
             let result = try await http.send(r)
             switch result.status {
             case 201, 200:
-                let json = (try? JSONValue(data: result.data)) ?? .null
-                if let post = json["posts"]?[0], let item = Self.item(post) { return .published(item) }
-                return .publishedWithoutItem
+                return (try? JSONValue(data: result.data)) ?? .null
             case 409 where attempt < 3:
                 try await Task.sleep(nanoseconds: 2_000_000_000)
-            case 401, 403:
+            // Same rule as the site: 401, or 403 without an error code, means the session is gone.
+            case 401:
+                throw APIError.signInRequired
+            case 403 where Self.chatErrorCode(result.data) == nil:
                 throw APIError.signInRequired
             default:
                 throw APIError.http(status: result.status, message: Self.detail(result.data))
@@ -448,7 +473,6 @@ public actor MakalamClient: SiteClient {
     }
 
     public func findPublished(_ draft: PikirDraft, since: Date) async throws -> FeedItem? {
-        try requireWrites()
         guard let username = session.account?.username else { return nil }
         let root = try await loader("/@\(username.urlPathEscaped)/")
         let posts = TurboStream.routeData(root, route: "routes/profile-or-article")?["posts"]?["items"]?.array ?? []
@@ -597,6 +621,57 @@ public actor MakalamClient: SiteClient {
         message.clientID = message.clientID ?? clientID
         message.delivery = .sent
         return message
+    }
+
+    /// Photos: each file goes to `POST /conversations/{id}/media` (multipart `file`, `kind=image`) and the message
+    /// is sent with kind `images` and their `attachment_ids`; a quoted message is `reply_to_seq`.
+    public func send(_ outgoing: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage {
+        guard conversation.site == .makalam else { throw APIError.notSupported("error.wrongsite") }
+        var ids: [JSONValue] = []
+        for (index, photo) in outgoing.photos.enumerated() {
+            ids.append(try await uploadChatPhoto(photo, name: "photo-\(index + 1).jpg", to: conversation))
+        }
+        let body = Self.chatMessageBody(text: outgoing.text, clientID: clientID, attachmentIDs: ids, replyToSeq: outgoing.replyTo?.seq)
+        let json = try await chatRequest("POST", "/conversations/\(conversation.id.urlPathEscaped)/messages", body: body)
+        guard var message = Self.message(json, in: conversation) else { throw APIError.decoding("message") }
+        message.isMine = true
+        message.clientID = message.clientID ?? clientID
+        message.delivery = .sent
+        return message
+    }
+
+    static func chatMessageBody(text: String, clientID: String, attachmentIDs: [JSONValue], replyToSeq: Int?) -> JSONValue {
+        .object([
+            "client_id": .string(clientID),
+            "kind": .string(attachmentIDs.isEmpty ? "text" : "images"),
+            "text": .string(text),
+            "reply_to_seq": replyToSeq.map { .number(Double($0)) } ?? .null,
+            "attachment_ids": .array(attachmentIDs),
+            "post_id": .null,
+        ])
+    }
+
+    private func uploadChatPhoto(_ jpeg: Data, name: String, to conversation: ConversationKey) async throws -> JSONValue {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var form = MultipartForm()
+        form.file("file", filename: name, mime: "image/jpeg", data: jpeg)
+        form.field("kind", "image")
+        let (type, body) = form.finish()
+        var r = URLRequest(url: URL(string: Self.base.absoluteString + "/chat-api/conversations/\(conversation.id.urlPathEscaped)/media")!)
+        r.httpMethod = "POST"
+        r.setValue(type, forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.setValue(String(try await chatUser()), forHTTPHeaderField: "X-Chat-User")
+        r.httpBody = body
+        let result = try await http.send(r)
+        if result.status == 401 || result.status == 403 { throw APIError.signInRequired }
+        if result.status == 409, Self.chatErrorCode(result.data) == "user_mismatch" {
+            chatUserID = nil
+            throw APIError.http(status: 409, message: L10n.t("chat.userMismatch"))
+        }
+        let json = try Self.json(result)
+        guard let id = json["id"] else { throw APIError.decoding("chat media") }
+        return id
     }
 
     public func markRead(_ conversation: ConversationKey, upTo message: ChatMessage?) async {
