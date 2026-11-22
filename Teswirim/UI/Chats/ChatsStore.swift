@@ -38,6 +38,9 @@ final class ChatsStore {
 
     func hasMore(_ site: Site) -> Bool { cursors[site] != nil }
 
+    /// True while a site is loading for the first time (nothing of it on screen yet).
+    var isFirstLoading: Bool { filter.sites.contains { states[$0] == .loading } }
+
     func loadAll() async {
         await withTaskGroup(of: Void.self) { group in
             for site in Site.allCases {
@@ -54,7 +57,9 @@ final class ChatsStore {
         let hasSession: Bool
         if let signedIn { hasSession = signedIn } else { hasSession = await client.restoredAccount() != nil }
         guard hasSession else { clear(site); states[site] = .signedOut; return }
-        states[site] = .loading
+        // Only the very first load shows a spinner; a refresh keeps the list (and its state) on screen.
+        let previous = states[site] ?? .idle
+        if previous != .loaded { states[site] = .loading }
         do {
             let page = try await client.conversations(cursor: nil)
             conversations = conversations.filter { $0.key.site != site }
@@ -65,7 +70,13 @@ final class ChatsStore {
             clear(site)
             states[site] = .signedOut
         } catch {
-            states[site] = .failed(APIError.from(error).userMessage)
+            // A refresh cancelled by leaving the screen (or a second load started meanwhile) is not an error.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                states[site] = previous == .loading ? .idle : previous
+                return
+            }
+            // Keep showing loaded conversations when only a background refresh failed.
+            states[site] = previous == .loaded ? .loaded : .failed(APIError.from(error).userMessage)
         }
     }
 

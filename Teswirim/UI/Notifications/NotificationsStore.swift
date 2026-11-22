@@ -37,9 +37,13 @@ final class NotificationsStore {
         }
     }
 
+    /// True while a site loads for the first time (one spinner for the whole list).
+    var isFirstLoading: Bool { filter.sites.contains { states[$0] == .loading } }
+
     func reload(_ site: Site) async {
         guard let client = clients[site] else { return }
-        if states[site] == nil || states[site] == .idle { states[site] = .loading }
+        let previous = states[site] ?? .idle
+        if previous != .loaded { states[site] = .loading }
         do {
             let page = try await client.notificationPage(cursor: nil)
             items = items.filter { $0.key.site != site }
@@ -52,7 +56,11 @@ final class NotificationsStore {
         } catch APIError.notSupported {
             states[site] = .signedOut
         } catch {
-            states[site] = .failed(APIError.from(error).userMessage)
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                states[site] = previous == .loading ? .idle : previous
+                return
+            }
+            states[site] = previous == .loaded ? .loaded : .failed(APIError.from(error).userMessage)
         }
     }
 

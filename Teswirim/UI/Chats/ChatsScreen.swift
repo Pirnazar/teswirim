@@ -19,40 +19,57 @@ struct ChatsScreen: View {
     }
 }
 
+/// Conversations of both sites. A `List` with the filter above it (like the feeds): no pinned header, no
+/// re-anchoring, and one loading indicator for the first load instead of one per site.
 struct ConversationList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
 
     var body: some View {
         let store = model.chats
         @Bindable var bindable = store
-        ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    ForEach(store.filter.sites, id: \.self) { site in
-                        sourceStatus(site, store.states[site] ?? .idle)
-                    }
-                    ForEach(store.list) { conversation in
-                        NavigationLink(value: Route.conversation(conversation)) {
-                            ConversationRow(conversation: conversation)
-                        }
-                        .buttonStyle(.plain)
+        let conversations = store.list
+        VStack(spacing: 0) {
+            FilterBar(filter: $bindable.filter)
+            Hairline()
+            List {
+                ForEach(store.filter.sites, id: \.self) { site in
+                    sourceStatus(site, store.states[site] ?? .idle)
+                        .feedRow()
+                }
+                if store.isFirstLoading && conversations.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(28)
+                        .feedRow()
+                }
+                ForEach(conversations) { conversation in
+                    VStack(spacing: 0) {
+                        ConversationRow(conversation: conversation)
                         Hairline()
                     }
-                    ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
-                        Button(L10n.f("chats.more", site.displayName)) { Task { await store.loadMore(site) } }
-                            .buttonStyle(PillButtonStyle(kind: .secondary)).padding(12)
-                    }
-                    if store.list.isEmpty && store.filter.sites.allSatisfy({ store.states[$0] == .loaded }) {
-                        EmptyStateView(systemImage: "envelope", title: L10n.t("chats.empty"))
-                    }
-                } header: {
-                    FilterBar(filter: $bindable.filter)
-                    Hairline()
+                    .contentShape(Rectangle())
+                    .onTapGesture { openRoute(.conversation(conversation)) }
+                    .accessibilityAddTraits(.isButton)
+                    .feedRow()
+                }
+                ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
+                    Button(L10n.f("chats.more", site.displayName)) { Task { await store.loadMore(site) } }
+                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .feedRow()
+                }
+                if conversations.isEmpty && store.filter.sites.allSatisfy({ store.states[$0] == .loaded }) {
+                    EmptyStateView(systemImage: "envelope", title: L10n.t("chats.empty"))
+                        .frame(maxWidth: .infinity)
+                        .feedRow()
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .refreshable { await store.loadAll() }
         }
         .background(Theme.bg)
-        .refreshable { await store.loadAll() }
         .task { await store.loadAll() }
     }
 
@@ -68,11 +85,8 @@ struct ConversationList: View {
             statusCard(site: site, text: L10n.t(key)) { EmptyView() }
         case .failed(let message):
             SourceErrorBanner(site: site, message: message) { Task { await model.chats.reload(site, signedIn: nil) } }
-        case .loading:
-            HStack(spacing: 8) { ProgressView(); Text(site.displayName).foregroundStyle(Theme.muted) }
-                .font(.system(size: 13)).padding(10)
-        case .idle, .loaded:
-            EmptyView()
+        case .idle, .loading, .loaded:
+            EmptyView() // loading is shown once for the whole list
         }
     }
 
