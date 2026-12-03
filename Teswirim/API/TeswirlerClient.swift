@@ -940,7 +940,8 @@ public actor TeswirlerClient: SiteClient {
     private func getData(path: String, query: [URLQueryItem], auth: Bool) async throws -> JSONValue {
         guard var components = URLComponents(string: Self.api.absoluteString + path) else { throw APIError.decoding("url") }
         if !query.isEmpty { components.queryItems = query }
-        let request = URLRequest.get(components.url!)
+        guard let url = components.url else { throw APIError.decoding("url") }
+        let request = URLRequest.get(url)
         return auth ? try await sendAuthorized(request) : try unwrap(await http.send(request))
     }
 

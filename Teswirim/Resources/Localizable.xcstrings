@@ -1888,6 +1888,91 @@
         }
       }
     },
+    "dest.deleted.article": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статья удалена или недоступна"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makala pozulypdyr ýa-da elýeterli däl"
+          }
+        }
+      }
+    },
+    "dest.deleted.chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диалог удалён или недоступен"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Söhbetdeşlik pozulypdyr ýa-da elýeterli däl"
+          }
+        }
+      }
+    },
+    "dest.deleted.post": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Публикация удалена или недоступна"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýazgy pozulypdyr ýa-da elýeterli däl"
+          }
+        }
+      }
+    },
+    "dest.deleted.profile": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профиль удалён или не найден"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil tapylmady ýa-da pozulypdyr"
+          }
+        }
+      }
+    },
+    "dest.sessionExpired": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сессия истекла. Войдите снова, чтобы открыть материал."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sessiýanyň möhleti gutardy. Açmak üçin täzeden giriň."
+          }
+        }
+      }
+    },
     "error.decoding": {
       "extractionState": "manual",
       "localizations": {

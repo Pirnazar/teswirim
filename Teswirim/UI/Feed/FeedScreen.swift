@@ -31,7 +31,7 @@ struct FeedScreen: View {
                     RouteView(route: route)
                 }
         }
-        .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
+        .routing(browse: { model.openBrowser($0) }) { route in router.path.append(route) }
     }
 }
 

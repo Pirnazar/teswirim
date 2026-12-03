@@ -11,8 +11,8 @@ struct ChatView: View {
 
     @State private var messages: [ChatMessage] = []
     @State private var olderCursor: String?
-    @State private var loading = false
     @State private var error: String?
+    @State private var loadGate: DestinationLoadGate
     @State private var text = ""
     @State private var sending = false
     @State private var files: [OutgoingFile] = []
@@ -26,7 +26,14 @@ struct ChatView: View {
     @State private var actionError: String?
     @FocusState private var focused: Bool
 
+    init(conversation: Conversation) {
+        self.conversation = conversation
+        _loadGate = State(initialValue: DestinationLoadGate(site: conversation.key.site))
+    }
+
     private var site: Site { conversation.key.site }
+    private var loading: Bool { loadGate.isLoading }
+    private var activeConversation: Conversation { model.chats.conversations[conversation.key] ?? conversation }
     private var client: SiteClient? { model.clients[site] }
     private var caps: SiteCapabilities? { client?.capabilities }
 
@@ -46,7 +53,19 @@ struct ChatView: View {
                                 .buttonStyle(PillButtonStyle(kind: .secondary)).padding(8)
                         }
                         if let error {
-                            Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger).padding(8)
+                            VStack(spacing: 10) {
+                                Text(error).font(.system(size: 13)).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 10) {
+                                    if loadGate.failure == .signInRequired {
+                                        Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
+                                            .buttonStyle(PillButtonStyle(kind: .primary))
+                                    }
+                                    Button(L10n.t("action.retry")) { Task { await load() } }
+                                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                                }
+                            }
+                            .padding(12)
                         }
                         if messages.isEmpty && !loading && error == nil {
                             Text(L10n.t("chat.empty")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(32)
@@ -83,8 +102,13 @@ struct ChatView: View {
             composer
         }
         .background(Theme.bg)
-        .navigationTitle(conversation.title)
+        .navigationTitle(activeConversation.title)
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: model.signInRevision(site)) { _, revision in
+            if loadGate.didSignIn(on: site, revision: revision) {
+                Task { await load() }
+            }
+        }
         .confirmationDialog(L10n.t("chat.deleteConfirm"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             Button(L10n.t("chat.delete"), role: .destructive) {
@@ -341,17 +365,30 @@ struct ChatView: View {
 
     private func load() async {
         guard let client else { return }
-        loading = true
-        defer { loading = false }
+        let generation = loadGate.beginLoad(signInRevision: model.signInRevision(site))
         do {
             let page = try await client.messages(in: conversation.key, olderThan: nil)
+            guard loadGate.finishSuccess(generation: generation) == .apply else { return }
             merge(page.messages)
             olderCursor = page.olderCursor
             error = nil
             await client.markRead(conversation.key, upTo: page.messages.last)
             model.chats.update(conversation.key, lastMessage: nil, read: true)
         } catch {
-            self.error = APIError.from(error).userMessage
+            let parsed = DestinationFailure(error: error)
+            switch loadGate.finishFailure(parsed, generation: generation) {
+            case .ignored:
+                return
+            case .retryForNewSignIn:
+                await load()
+                return
+            case .apply:
+                switch parsed {
+                case .notFound: self.error = L10n.t("dest.deleted.chat")
+                case .signInRequired: self.error = L10n.t("dest.sessionExpired")
+                case .other(let message): self.error = message
+                }
+            }
         }
     }
 
