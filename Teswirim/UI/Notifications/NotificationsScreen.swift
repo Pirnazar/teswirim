@@ -5,7 +5,6 @@ import SwiftUI
 struct NotificationsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let store = model.notificationList
@@ -81,14 +80,7 @@ struct NotificationsScreen: View {
     }
 
     private func open(_ notification: SiteNotification) {
-        model.notificationList.markRead(notification)
-        if notification.isMessage {
-            model.open(.chats(notification.site))
-        } else if let url = notification.webURL {
-            openURL(url) // site links open natively (post, article, profile), others in the in-app browser
-        } else if let username = notification.actorUsername {
-            openRoute(.profile(notification.site, username))
-        }
+        model.openNotification(notification, pushInCurrentStack: openRoute)
     }
 }
 
@@ -112,7 +104,9 @@ private struct NotificationRow: View {
                         .offset(x: 3, y: 3)
                 }
                 .onTapGesture {
-                    if let username = notification.actorUsername { openRoute(.profile(notification.site, username)) }
+                    if let username = notification.actorUsername, !username.isEmpty {
+                        openRoute(.profile(notification.site, username))
+                    }
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -181,7 +175,12 @@ struct NotificationsBell: View {
 
     var body: some View {
         let unread = max(model.notificationList.unreadCount, model.notifications.unread.values.reduce(0, +))
-        Button { openRoute(.notifications) } label: {
+        Button {
+            let current = model.router(model.selectedTab)
+            if current.path.last != .notifications {
+                openRoute(.notifications)
+            }
+        } label: {
             Image(systemName: unread > 0 ? "bell.badge" : "bell")
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {

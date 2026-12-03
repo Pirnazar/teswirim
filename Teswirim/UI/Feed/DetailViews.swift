@@ -11,18 +11,26 @@ struct PostDetailView: View {
     @State private var replies: [Comment] = []
     @State private var nextCursor: String?
     @State private var error: String?
-    @State private var loading = false
+    @State private var loadGate: DestinationLoadGate
+    @State private var loadingMore = false
     @State private var replyingTo: Comment?
     @State private var addedReplies: [ItemKey: [Comment]] = [:]
 
+    init(item: FeedItem) {
+        self.item = item
+        _loadGate = State(initialValue: DestinationLoadGate(site: item.key.site))
+    }
+
     private var client: SiteClient? { model.clients[item.key.site] }
+    private var loading: Bool { loadGate.isLoading || loadingMore }
 
     var body: some View {
         let shown = model.postActions.current(post ?? item)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if shown.isLinkStub && post == nil {
-                    LinkStubState(url: item.webURL, error: error, loading: loading) { Task { await load() } }
+                    LinkStubState(site: item.key.site, url: item.webURL, error: error, failure: loadGate.failure,
+                                  notFoundKey: "dest.deleted.post", loading: loading) { Task { await load() } }
                 } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
@@ -75,6 +83,11 @@ struct PostDetailView: View {
         .onChange(of: model.postActions.isRemoved(item) || model.postActions.isRemoved(shown)) { _, gone in
             if gone { dismiss() }
         }
+        .onChange(of: model.signInRevision(item.key.site)) { _, revision in
+            if loadGate.didSignIn(on: item.key.site, revision: revision) {
+                Task { await load() }
+            }
+        }
         .refreshable { await load() }
         .task { if post == nil { await load() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -92,23 +105,36 @@ struct PostDetailView: View {
 
     private func load() async {
         guard let client else { return }
-        loading = true
-        defer { loading = false }
+        let generation = loadGate.beginLoad(signInRevision: model.signInRevision(item.key.site))
         do {
             let thread = try await client.thread(for: item)
+            guard loadGate.finishSuccess(generation: generation) == .apply else { return }
             post = thread.post
             replies = thread.replies.comments
             nextCursor = thread.replies.nextCursor
             error = nil
         } catch {
-            self.error = APIError.from(error).userMessage
+            let parsed = DestinationFailure(error: error)
+            switch loadGate.finishFailure(parsed, generation: generation) {
+            case .ignored:
+                return
+            case .retryForNewSignIn:
+                await load()
+                return
+            case .apply:
+                switch parsed {
+                case .notFound: self.error = L10n.t("dest.deleted.post")
+                case .signInRequired: self.error = L10n.t("dest.sessionExpired")
+                case .other(let message): self.error = message
+                }
+            }
         }
     }
 
     private func loadMore() async {
         guard let client, let cursor = nextCursor, !loading else { return }
-        loading = true
-        defer { loading = false }
+        loadingMore = true
+        defer { loadingMore = false }
         do {
             let page = try await client.moreReplies(for: item, cursor: cursor)
             let known = Set(replies.map(\.key))
@@ -341,10 +367,16 @@ struct ArticleReaderView: View {
     @State private var comments: [Comment] = []
     @State private var commentsCursor: String?
     @State private var error: String?
+    @State private var loadGate: DestinationLoadGate
     @State private var commentsError: String?
     @State private var replyingTo: Comment?
     @State private var addedReplies: [ItemKey: [Comment]] = [:]
     @State private var loadingComments = false
+
+    init(item: FeedItem) {
+        self.item = item
+        _loadGate = State(initialValue: DestinationLoadGate(site: item.key.site))
+    }
 
     private var client: SiteClient? { model.clients[item.key.site] }
 
@@ -380,11 +412,19 @@ struct ArticleReaderView: View {
                     Hairline()
                     if let error {
                         VStack(spacing: 10) {
-                            Text(error).foregroundStyle(Theme.danger)
+                            Text(error).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
                             HStack(spacing: 10) {
+                                if loadGate.failure == .signInRequired {
+                                    Button(L10n.f("login.button.site", item.key.site.displayName)) {
+                                        model.loginSite = item.key.site
+                                    }
+                                    .buttonStyle(PillButtonStyle(kind: .primary))
+                                }
                                 Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
-                                Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: item.webURL) }
-                                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                                if NotificationRouting.isSafeWebURL(item.webURL) {
+                                    Button(L10n.t("link.openInBrowser")) { model.openBrowser(item.webURL) }
+                                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -429,6 +469,11 @@ struct ArticleReaderView: View {
         .onChange(of: model.postActions.isRemoved(item) || model.postActions.isRemoved(shown)) { _, gone in
             if gone { dismiss() }
         }
+        .onChange(of: model.signInRevision(item.key.site)) { _, revision in
+            if loadGate.didSignIn(on: item.key.site, revision: revision) {
+                Task { await load() }
+            }
+        }
         .task {
             guard detail == nil else { return }
             if let ready = model.prefetchedArticle(item) {
@@ -462,11 +507,27 @@ struct ArticleReaderView: View {
 
     private func load() async {
         guard let client else { return }
+        let generation = loadGate.beginLoad(signInRevision: model.signInRevision(item.key.site))
         do {
-            apply(try await client.article(for: item))
+            let loaded = try await client.article(for: item)
+            guard loadGate.finishSuccess(generation: generation) == .apply else { return }
+            apply(loaded)
             await loadComments(more: false)
         } catch {
-            self.error = APIError.from(error).userMessage
+            let parsed = DestinationFailure(error: error)
+            switch loadGate.finishFailure(parsed, generation: generation) {
+            case .ignored:
+                return
+            case .retryForNewSignIn:
+                await load()
+                return
+            case .apply:
+                switch parsed {
+                case .notFound: self.error = L10n.t("dest.deleted.article")
+                case .signInRequired: self.error = L10n.t("dest.sessionExpired")
+                case .other(let message): self.error = message
+                }
+            }
         }
     }
 
@@ -569,21 +630,33 @@ struct ArticleBody: View {
 /// Shown while a post or article opened from a link loads (only its address is known), with the site
 /// as a fallback if it cannot be loaded.
 struct LinkStubState: View {
-    @Environment(\.openURL) private var openURL
     @Environment(AppModel.self) private var model
+    let site: Site
     let url: URL
     let error: String?
+    var failure: DestinationFailure? = nil
+    var notFoundKey: String = "dest.deleted.post"
     let loading: Bool
     let retry: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
             if let error {
-                Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                Image(systemName: icon)
+                    .font(.system(size: 26))
+                    .foregroundStyle(failure == .notFound ? Theme.muted : Theme.danger)
+                Text(error).font(.system(size: 14)).foregroundStyle(failure == .notFound ? Theme.fg : Theme.danger)
+                    .multilineTextAlignment(.center)
                 HStack(spacing: 10) {
+                    if failure == .signInRequired {
+                        Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
+                            .buttonStyle(PillButtonStyle(kind: .primary))
+                    }
                     Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary))
-                    Button(L10n.t("link.openInBrowser")) { model.browser = BrowserLink(url: url) }
-                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                    if NotificationRouting.isSafeWebURL(url) {
+                        Button(L10n.t("link.openInBrowser")) { model.openBrowser(url) }
+                            .buttonStyle(PillButtonStyle(kind: .secondary))
+                    }
                 }
             } else {
                 ProgressView()
@@ -591,5 +664,13 @@ struct LinkStubState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(40)
+    }
+
+    private var icon: String {
+        switch failure {
+        case .notFound: return "doc.text.magnifyingglass"
+        case .signInRequired: return "person.crop.circle.badge.exclamationmark"
+        default: return "exclamationmark.triangle"
+        }
     }
 }

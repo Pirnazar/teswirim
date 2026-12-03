@@ -1,7 +1,18 @@
 import SwiftUI
+import UIKit
+
+/// Installs the notification center delegate before launch finishes so cold-start taps are never missed.
+final class TeswirimAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        NotificationCenterBridge.shared.install()
+        return true
+    }
+}
 
 @main
 struct TeswirimApp: App {
+    @UIApplicationDelegateAdaptor(TeswirimAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -10,8 +21,10 @@ struct TeswirimApp: App {
             RootView()
                 .environment(model)
                 .tint(Theme.accent)
+                .onAppear {
+                    model.markNavigationReady()
+                }
                 .task {
-                    model.notifications.onOpen = { [model] target in model.open(target) }
                     await model.restoreSessions()
                     await model.prewarm()
                 }

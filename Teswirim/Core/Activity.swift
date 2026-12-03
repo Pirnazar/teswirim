@@ -99,6 +99,7 @@ public struct ActivitySummary: Equatable, Sendable {
 public struct LocalAlert: Equatable, Sendable {
     public enum Target: Equatable, Sendable {
         case chats(Site)
+        case conversation(Site, id: String)
         case web(URL)
         case site(Site)
     }
@@ -108,6 +109,10 @@ public struct LocalAlert: Equatable, Sendable {
     public let title: String
     public let body: String
     public let target: Target
+
+    public init(id: String, site: Site, title: String, body: String, target: Target) {
+        self.id = id; self.site = site; self.title = title; self.body = body; self.target = target
+    }
 }
 
 /// Remembers what was already announced, per site, so each event is announced once.

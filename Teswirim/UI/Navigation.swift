@@ -34,26 +34,22 @@ enum AppLink {
         return c.url
     }
 
-    static func route(for url: URL) -> Route? {
-        if url.scheme == scheme, url.host == "tag" {
-            let tag = String(url.path.dropFirst())
-            return tag.isEmpty ? nil : .tag(tag)
-        }
-        guard url.scheme == scheme, url.host == "profile" else { return nil }
-        let parts = url.path.split(separator: "/").map(String.init)
-        guard parts.count == 2, let site = Site(rawValue: parts[0]) else { return nil }
-        return .profile(site, parts[1])
-    }
-
-    /// Profiles, posts and articles of the two sites open natively instead of in a browser.
-    static func route(forWeb url: URL) -> Route? {
-        switch SiteLink.parse(url) {
+    static func route(for link: SiteLink) -> Route {
+        switch link {
         case .profile(let site, let username): return .profile(site, username)
         case .post(let item): return .post(item)
         case .article(let item): return .article(item)
         case .tag(let tag): return .tag(tag)
-        case nil: return nil
         }
+    }
+
+    static func route(for url: URL) -> Route? {
+        NotificationRouting.parseAppLink(url).map(route(for:))
+    }
+
+    /// Profiles, posts and articles of the two sites open natively instead of in a browser.
+    static func route(forWeb url: URL) -> Route? {
+        SiteLink.parse(url).map(route(for:))
     }
 }
 
@@ -67,7 +63,7 @@ extension View {
                     push(route)
                     return .handled
                 }
-                if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                if NotificationRouting.isSafeWebURL(url) {
                     browse(url)
                     return .handled
                 }
@@ -80,6 +76,11 @@ extension View {
 struct BrowserLink: Identifiable {
     let id = UUID()
     let url: URL
+
+    init?(validating url: URL) {
+        guard NotificationRouting.isSafeWebURL(url) else { return nil }
+        self.url = url
+    }
 }
 
 /// `SFSafariViewController`: reader mode, sharing, "open in Safari", and the app keeps its place.

@@ -35,6 +35,8 @@ final class TabRouter {
 final class AppModel {
     let clients: [Site: SiteClient]
     private(set) var accounts: [Site: Account] = [:]
+    /// Monotonic counter of successful sign-ins per site (re-signing into the same userID still increments it).
+    private(set) var signInRevisions = SiteSignInRevision()
 
     let pikirler: FeedStore
     let makalalar: FeedStore
@@ -90,11 +92,34 @@ final class AppModel {
         moderation.signInSite = { [unowned self] site in self.loginSite = site }
     }
 
-    func router(_ tab: AppTab) -> TabRouter { routers[tab]! }
+    func router(_ tab: AppTab) -> TabRouter {
+        if let existing = routers[tab] { return existing }
+        let created = TabRouter()
+        routers[tab] = created
+        return created
+    }
+
+    /// Explicitly marks the navigation UI ready and drains any cold-start notification tap once on `@MainActor`.
+    func markNavigationReady() {
+        notifications.markNavigationReady { [weak self] destination in
+            self?.open(destination)
+        }
+    }
+
+    func openBrowser(_ url: URL) {
+        if let link = BrowserLink(validating: url) {
+            browser = link
+        }
+    }
 
     func restoreSessions() async {
-        for (site, client) in clients {
-            accounts[site] = await client.restoredAccount()
+        await withTaskGroup(of: (Site, Account?).self) { group in
+            for (site, client) in clients {
+                group.addTask { (site, await client.restoredAccount()) }
+            }
+            for await (site, account) in group {
+                accounts[site] = account
+            }
         }
         // Refresh Teswirler account metadata (including server role) without blocking startup.
         if accounts[.teswirler] != nil {
@@ -123,6 +148,7 @@ final class AppModel {
     }
 
     func account(_ site: Site) -> Account? { accounts[site] }
+    func signInRevision(_ site: Site) -> Int { signInRevisions.revision(for: site) }
 
     func signIn(_ site: Site, identifier: String, password: String) async throws {
         guard let client = clients[site] else { return }
@@ -131,6 +157,8 @@ final class AppModel {
         postActions.clearSiteState(site)
         moderation.reset(site: site)
         prefetched = prefetched.filter { $0.key.site != site }
+        // Increment right after saving the new account, before awaiting background reloads.
+        signInRevisions.recordSignIn(for: site)
         await chats.reload(site, signedIn: true)
         await notificationList.reload(site)
         await notifications.check()
@@ -188,18 +216,87 @@ final class AppModel {
         makalalar.saveSnapshot()
     }
 
-    /// Notification tapped: open the place it is about.
+    /// System notification or in-app link target: opens the right screen inside the app.
     func open(_ target: LocalAlert.Target) {
-        switch target {
+        if let destination = NotificationRouting.resolve(target: target) {
+            open(destination)
+        }
+    }
+
+    /// Navigates to a resolved notification destination on `@MainActor` without waiting for feeds to load.
+    func open(_ destination: NotificationDestination) {
+        showAccounts = false
+        viewer = nil
+        if case .browser = destination {
+            // keep browser presentation below
+        } else {
+            browser = nil
+        }
+
+        switch destination {
         case .chats(let site):
             chats.filter = site == .makalam ? .makalam : .teswirler
             selectedTab = .hatlar
-        case .site:
-            // An alert about likes, replies or follows opens the notifications page.
-            selectedTab = .pikirler
-            if router(.pikirler).path.last != .notifications { router(.pikirler).path.append(.notifications) }
-        case .web(let url):
-            UIApplication.shared.open(url)
+            router(.hatlar).path = []
+        case .conversation(let key, let fallbackTitle):
+            chats.filter = key.site == .makalam ? .makalam : .teswirler
+            selectedTab = .hatlar
+            let conversation = chats.conversations[key] ?? Conversation(
+                key: key,
+                title: fallbackTitle ?? key.site.displayName,
+                peer: nil,
+                lastMessageText: nil,
+                lastMessageAt: nil
+            )
+            let chatRouter = router(.hatlar)
+            if case .conversation(let top) = chatRouter.path.last, top.key == key {
+                return
+            }
+            chatRouter.path = [.conversation(conversation)]
+        case .notifications(let site):
+            notificationList.filter = site == .makalam ? .makalam : .teswirler
+            let targetTab: AppTab = selectedTab == .makalalar ? .makalalar : .pikirler
+            selectedTab = targetTab
+            let tabRouter = router(targetTab)
+            if tabRouter.path.last != .notifications {
+                tabRouter.path.append(.notifications)
+            }
+        case .link(let siteLink):
+            let route = AppLink.route(for: siteLink)
+            let targetTab: AppTab = {
+                if case .article = siteLink { return .makalalar }
+                return .pikirler
+            }()
+            selectedTab = targetTab
+            let tabRouter = router(targetTab)
+            if tabRouter.path.last != route {
+                tabRouter.path.append(route)
+            }
+        case .browser(let url):
+            openBrowser(url)
+        }
+    }
+
+    /// Handles tapping a row inside `NotificationsScreen`: marks read in background (errors never block navigation)
+    /// and routes posts/articles/profiles/tags in the current stack, or chats/browser through unified routing.
+    func openNotification(_ notification: SiteNotification, pushInCurrentStack: (@MainActor (Route) -> Void)?) {
+        notificationList.markRead(notification)
+        guard let destination = NotificationRouting.resolve(notification: notification) else { return }
+        switch destination {
+        case .link(let siteLink):
+            let route = AppLink.route(for: siteLink)
+            if let pushInCurrentStack {
+                let current = router(selectedTab)
+                if current.path.last != route {
+                    pushInCurrentStack(route)
+                }
+            } else {
+                open(destination)
+            }
+        case .notifications(let site):
+            notificationList.filter = site == .makalam ? .makalam : .teswirler
+        case .chats, .conversation, .browser:
+            open(destination)
         }
     }
 

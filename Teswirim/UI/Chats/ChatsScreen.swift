@@ -20,7 +20,7 @@ struct ChatsScreen: View {
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
-        .routing(browse: { model.browser = BrowserLink(url: $0) }) { route in router.path.append(route) }
+        .routing(browse: { model.openBrowser($0) }) { route in router.path.append(route) }
         .sheet(isPresented: $showNewChat) {
             NewChatSheet { conversation in router.path.append(.conversation(conversation)) }
         }

@@ -192,9 +192,21 @@ public actor MakalamClient: SiteClient {
     // MARK: - Mapping (internal for tests)
 
     static func absolute(_ path: String?) -> URL? {
-        guard let path, !path.isEmpty else { return nil }
-        if path.hasPrefix("http") { return URL(string: path) }
-        return URL(string: base.absoluteString + (path.hasPrefix("/") ? path : "/" + path))
+        guard let path = path?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return nil }
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            if let direct = URL(string: path) { return direct }
+            if let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) {
+                return URL(string: encoded)
+            }
+            return nil
+        }
+        let normalized = path.hasPrefix("/") ? path : "/" + path
+        if let direct = URL(string: base.absoluteString + normalized) { return direct }
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        let parts = normalized.split(separator: "?", maxSplits: 1).map(String.init)
+        components?.path = parts[0].removingPercentEncoding ?? parts[0]
+        if parts.count == 2 { components?.query = parts[1] }
+        return components?.url
     }
 
     static func author(_ j: JSONValue?) -> Author {
@@ -1099,9 +1111,16 @@ public actor MakalamClient: SiteClient {
     /// `route` asks the server for that route's loader only (`_routes`, the single-fetch parameter the site's
     /// client uses on revalidation): the root loader (user, counters, rules, trends) is skipped.
     func loader(_ path: String, query: String? = nil, route: String? = nil) async throws -> JSONValue {
+        let dataPath = Self.dataPath(for: path)
+        guard var components = URLComponents(url: Self.base, resolvingAgainstBaseURL: false) else {
+            throw APIError.decoding("url")
+        }
+        let decodedPath = dataPath.removingPercentEncoding ?? dataPath
+        components.path = decodedPath.hasPrefix("/") ? decodedPath : "/" + decodedPath
         var params = query.map { [$0] } ?? []
         if let route { params.append("_routes=" + (route.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? route)) }
-        let url = URL(string: Self.base.absoluteString + Self.dataPath(for: path) + (params.isEmpty ? "" : "?" + params.joined(separator: "&")))!
+        if !params.isEmpty { components.percentEncodedQuery = params.joined(separator: "&") }
+        guard let url = components.url else { throw APIError.decoding("url") }
         let result = try await http.send(.get(url, accept: "text/x-script"))
         guard (200..<300).contains(result.status) || result.status == 202 else {
             throw APIError.http(status: result.status, message: nil)
@@ -1118,7 +1137,8 @@ public actor MakalamClient: SiteClient {
 
     /// React Router single-fetch URL: `/` → `/_.data`, `/a/` → `/a/_.data`, `/a` → `/a.data`.
     static func dataPath(for path: String) -> String {
-        let clean = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let noQuery = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let clean = noQuery.split(separator: "#", maxSplits: 1).first.map(String.init) ?? noQuery
         if clean.isEmpty || clean == "/" { return "/_.data" }
         return clean.hasSuffix("/") ? clean + "_.data" : clean + ".data"
     }

@@ -10,6 +10,7 @@ struct ProfileView: View {
 
     @State private var profile: Profile?
     @State private var error: String?
+    @State private var loadGate: DestinationLoadGate
     @State private var tab: ProfileTab = .posts
     @State private var items: [FeedItem] = []
     @State private var cursor: String?
@@ -17,6 +18,12 @@ struct ProfileView: View {
     @State private var loadingItems = false
     @State private var startingChat = false
     @State private var chatError: String?
+
+    init(site: Site, username: String) {
+        self.site = site
+        self.username = username
+        _loadGate = State(initialValue: DestinationLoadGate(site: site))
+    }
 
     private var client: SiteClient? { model.clients[site] }
 
@@ -28,8 +35,15 @@ struct ProfileView: View {
                                   chatError: chatError) { Task { await startChat(profile) } }
                 } else if let error {
                     VStack(spacing: 12) {
-                        Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
-                        Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                        Text(error).font(.system(size: 14)).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
+                            .multilineTextAlignment(.center)
+                        HStack(spacing: 10) {
+                            if loadGate.failure == .signInRequired {
+                                Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
+                                    .buttonStyle(PillButtonStyle(kind: .primary))
+                            }
+                            Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                        }
                     }
                     .frame(maxWidth: .infinity).padding(32)
                 } else {
@@ -112,6 +126,11 @@ struct ProfileView: View {
             }
         }
         .onChange(of: tab) { _, _ in Task { await loadItems(reset: true) } }
+        .onChange(of: model.signInRevision(site)) { _, revision in
+            if loadGate.didSignIn(on: site, revision: revision) {
+                Task { await load() }
+            }
+        }
     }
 
     private var moderationTaskID: String {
@@ -144,8 +163,10 @@ struct ProfileView: View {
 
     private func load() async {
         guard let client else { return }
+        let generation = loadGate.beginLoad(signInRevision: model.signInRevision(site))
         do {
             let loaded = try await client.profile(username: username)
+            guard loadGate.finishSuccess(generation: generation) == .apply else { return }
             profile = loaded
             error = nil
             if site == .teswirler && model.moderation.canModerateTeswirler {
@@ -160,7 +181,20 @@ struct ProfileView: View {
                 await loadItems(reset: true)
             }
         } catch {
-            self.error = APIError.from(error).userMessage
+            let parsed = DestinationFailure(error: error)
+            switch loadGate.finishFailure(parsed, generation: generation) {
+            case .ignored:
+                return
+            case .retryForNewSignIn:
+                await load()
+                return
+            case .apply:
+                switch parsed {
+                case .notFound: self.error = L10n.t("dest.deleted.profile")
+                case .signInRequired: self.error = L10n.t("dest.sessionExpired")
+                case .other(let message): self.error = message
+                }
+            }
         }
     }
 

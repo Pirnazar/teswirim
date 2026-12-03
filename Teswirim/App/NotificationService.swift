@@ -4,6 +4,44 @@ import UIKit
 import UserNotifications
 import BackgroundTasks
 
+/// Non-`@MainActor` `UNUserNotificationCenterDelegate` bridge registered during `application(_:didFinishLaunchingWithOptions:)`.
+/// Uses classic completion-handler callbacks (avoiding Swift concurrency async-delegate executor traps)
+/// and buffers cold-start taps in `NotificationTapQueue` until SwiftUI navigation explicitly marks itself ready.
+final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = NotificationCenterBridge()
+    let queue = NotificationTapQueue()
+
+    func install() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Alerts also show while the app is open.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    /// Delivers a system notification tap once on `@MainActor`, buffering if navigation is not mounted yet.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            DispatchQueue.main.async { completionHandler() }
+            return
+        }
+        let request = response.notification.request
+        let eventID = "\(request.identifier)|\(response.notification.date.timeIntervalSince1970)"
+        let destination = NotificationPayload.decodeDestination(from: request.content.userInfo)
+        Task { @MainActor in
+            if let destination {
+                self.queue.enqueue(.init(id: eventID, destination: destination))
+            }
+            completionHandler()
+        }
+    }
+}
+
 /// Notifications from both sites.
 ///
 /// Neither site can push to an iOS app: Teswirler has no device-token endpoint, and Makalam's push is Web
@@ -13,7 +51,7 @@ import BackgroundTasks
 /// what the servers would need for real push.
 @MainActor
 @Observable
-final class NotificationService: NSObject {
+final class NotificationService {
     static let refreshTaskID = "dev.pirnazar.teswirim.refresh"
     static let enabledKey = "notifications.enabled"
     /// Earliest next background check; iOS decides the real time.
@@ -23,6 +61,7 @@ final class NotificationService: NSObject {
 
     private let clients: [Site: SiteClient]
     private let stateStore: ActivityStateStore
+    private let bridge: NotificationCenterBridge
     private var checking = false
 
     private(set) var enabled: Bool
@@ -31,15 +70,24 @@ final class NotificationService: NSObject {
     private(set) var lastError: String?
     /// Unread notifications + chats per signed-in site, from the last check.
     private(set) var unread: [Site: Int] = [:]
-    /// Called when the user taps a notification.
-    var onOpen: ((LocalAlert.Target) -> Void)?
 
-    init(clients: [Site: SiteClient], state: ActivityStateStore) {
+    init(clients: [Site: SiteClient], state: ActivityStateStore, bridge: NotificationCenterBridge = .shared) {
         self.clients = clients
         self.stateStore = state
+        self.bridge = bridge
         self.enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
-        super.init()
-        UNUserNotificationCenter.current().delegate = self
+        bridge.install()
+    }
+
+    /// Explicitly marks the UI navigation stack ready and drains any cold-start tap on `@MainActor` once.
+    func markNavigationReady(_ open: @escaping @MainActor (NotificationDestination) -> Void) {
+        bridge.queue.markReady { destination in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { open(destination) }
+            } else {
+                Task { @MainActor in open(destination) }
+            }
+        }
     }
 
     // MARK: Settings
@@ -125,40 +173,8 @@ final class NotificationService: NSObject {
         content.body = alert.body
         content.sound = .default
         content.threadIdentifier = alert.site.rawValue
-        content.userInfo = Self.userInfo(alert.target)
+        content.userInfo = NotificationPayload.encode(alert.target, site: alert.site)
         let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
-    }
-
-    nonisolated static func userInfo(_ target: LocalAlert.Target) -> [String: String] {
-        switch target {
-        case .chats(let site): return ["kind": "chats", "site": site.rawValue]
-        case .site(let site): return ["kind": "site", "site": site.rawValue]
-        case .web(let url): return ["kind": "web", "url": url.absoluteString]
-        }
-    }
-
-    nonisolated static func target(from info: [AnyHashable: Any]) -> LocalAlert.Target? {
-        let site = (info["site"] as? String).flatMap(Site.init(rawValue:))
-        switch info["kind"] as? String {
-        case "chats": return site.map { .chats($0) }
-        case "site": return site.map { .site($0) }
-        case "web": return (info["url"] as? String).flatMap(URL.init(string:)).map { .web($0) }
-        default: return nil
-        }
-    }
-}
-
-extension NotificationService: UNUserNotificationCenterDelegate {
-    /// Alerts also show while the app is open.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
-    }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
-        guard let target = Self.target(from: response.notification.request.content.userInfo) else { return }
-        await MainActor.run { self.onOpen?(target) }
     }
 }
