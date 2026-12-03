@@ -75,10 +75,48 @@ struct ProfileView: View {
                 ShareLink(item: profile?.webURL ?? site.webBase) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
+            if let profile,
+               let status = model.moderation.userStatus(for: profile),
+               model.moderation.canModerateUser(status) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Section(L10n.t("mod.section")) {
+                            if status.blocked {
+                                Button {
+                                    model.moderation.beginUserAction(block: false, user: status)
+                                } label: {
+                                    Label(L10n.t("mod.user.unblock"), systemImage: "person.badge.plus")
+                                }
+                                .disabled(model.moderation.isUserBusy(status.userID))
+                            } else {
+                                Button(role: .destructive) {
+                                    model.moderation.beginUserAction(block: true, user: status)
+                                } label: {
+                                    Label(L10n.t("mod.user.block"), systemImage: "person.slash")
+                                }
+                                .disabled(model.moderation.isUserBusy(status.userID))
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel(L10n.t("post.more"))
+                }
+            }
         }
         .refreshable { await load() }
         .task { if profile == nil { await load() } }
+        .task(id: moderationTaskID) {
+            if let profile, site == .teswirler, model.moderation.canModerateTeswirler {
+                await model.moderation.loadUserStatus(for: profile)
+            }
+        }
         .onChange(of: tab) { _, _ in Task { await loadItems(reset: true) } }
+    }
+
+    private var moderationTaskID: String {
+        let me = model.account(.teswirler)
+        return "\(profile?.userID ?? "")|\(profile?.username ?? "")|\(me?.userID ?? "")|\(me?.role?.rawValue ?? "")"
     }
 
     @ViewBuilder
@@ -110,6 +148,9 @@ struct ProfileView: View {
             let loaded = try await client.profile(username: username)
             profile = loaded
             error = nil
+            if site == .teswirler && model.moderation.canModerateTeswirler {
+                Task { await model.moderation.loadUserStatus(for: loaded, force: true) }
+            }
             if !loaded.tabs.contains(tab) { tab = loaded.tabs.first ?? .posts }
             if tab == .posts, let first = loaded.firstPage {
                 items = first.items
@@ -209,6 +250,14 @@ private struct ProfileHeader: View {
                         Text(badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Theme.accent.opacity(0.12), in: Capsule())
+                    }
+                    if let status = model.moderation.userStatus(for: profile), status.blocked {
+                        Label(L10n.t("mod.badge.blockedUser"), systemImage: "person.slash")
+                            .labelStyle(CompactLabelStyle())
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.danger)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.dangerSoft, in: Capsule())
                     }
                 }
                 if let subtitle = profile.subtitle, !subtitle.isEmpty {

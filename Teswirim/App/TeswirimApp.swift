@@ -70,6 +70,7 @@ struct RootView: View {
             SafariView(url: link.url).ignoresSafeArea()
         }
         .modifier(PostActionDialogs(actions: model.postActions))
+        .modifier(ModerationDialogs(moderation: model.moderation))
     }
 }
 

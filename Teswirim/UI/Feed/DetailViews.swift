@@ -40,6 +40,7 @@ struct PostDetailView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
                     .accessibilityAddTraits(.isButton)
+                    ModerationStatusBadges(item: shown)
                     if !shown.text.isEmpty {
                         RichText(shown.text, site: shown.key.site).font(.system(size: 17)).foregroundStyle(Theme.body).textSelection(.enabled)
                     }
@@ -64,14 +65,16 @@ struct PostDetailView: View {
                 ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
-            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) {
+            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.moderation.canModerate(shown) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { PostMenuItems(item: shown) } label: { Image(systemName: "ellipsis.circle") }
                         .accessibilityLabel(L10n.t("post.more"))
                 }
             }
         }
-        .onChange(of: model.postActions.isRemoved(item)) { _, gone in if gone { dismiss() } }
+        .onChange(of: model.postActions.isRemoved(item) || model.postActions.isRemoved(shown)) { _, gone in
+            if gone { dismiss() }
+        }
         .refreshable { await load() }
         .task { if post == nil { await load() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -118,6 +121,7 @@ struct PostDetailView: View {
 }
 
 struct CommentsSection: View {
+    @Environment(AppModel.self) private var model
     let comments: [Comment]
     let error: String?
     let loading: Bool
@@ -132,6 +136,7 @@ struct CommentsSection: View {
     let retry: () -> Void
 
     var body: some View {
+        let visibleComments = comments.filter { !model.moderation.isCommentDeleted($0.key) }
         VStack(alignment: .leading, spacing: 0) {
             if let error {
                 HStack {
@@ -141,7 +146,7 @@ struct CommentsSection: View {
                 }
                 .padding(Theme.Metrics.rowPadding)
             }
-            ForEach(comments) { comment in
+            ForEach(visibleComments) { comment in
                 if let post {
                     CommentThread(comment: comment, post: post, depth: 0, added: added, onReply: onReply)
                 } else {
@@ -155,7 +160,7 @@ struct CommentsSection: View {
                 Button(L10n.t("comments.more"), action: more)
                     .buttonStyle(PillButtonStyle(kind: .secondary))
                     .frame(maxWidth: .infinity).padding(16)
-            } else if comments.isEmpty && error == nil {
+            } else if visibleComments.isEmpty && error == nil {
                 Text(L10n.t(emptyKey)).font(.system(size: 14)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(24)
             }
@@ -181,38 +186,43 @@ struct CommentThread: View {
     private var indent: CGFloat { CGFloat(min(depth, 4)) * 22 }
 
     var body: some View {
-        let fresh = (added[comment.key] ?? []).filter { new in !children.contains { $0.key == new.key } }
-        let total = max(comment.replyCount ?? 0, children.count + fresh.count)
-        VStack(alignment: .leading, spacing: 0) {
-            CommentRow(comment: comment, onReply: onReply.map { reply in { reply(comment) } })
-                .padding(.leading, indent)
-                .overlay(alignment: .leading) {
-                    if depth > 0 {
-                        Rectangle().fill(Theme.border).frame(width: 2).padding(.leading, indent - 10).padding(.vertical, 6)
+        if !model.moderation.isCommentDeleted(comment.key) {
+            let visibleChildren = children.filter { !model.moderation.isCommentDeleted($0.key) }
+            let fresh = (added[comment.key] ?? []).filter { new in
+                !model.moderation.isCommentDeleted(new.key) && !children.contains { $0.key == new.key }
+            }
+            let total = max(comment.replyCount ?? 0, visibleChildren.count + fresh.count)
+            VStack(alignment: .leading, spacing: 0) {
+                CommentRow(comment: comment, post: post, onReply: onReply.map { reply in { reply(comment) } })
+                    .padding(.leading, indent)
+                    .overlay(alignment: .leading) {
+                        if depth > 0 {
+                            Rectangle().fill(Theme.border).frame(width: 2).padding(.leading, indent - 10).padding(.vertical, 6)
+                        }
+                    }
+                if expanded || !fresh.isEmpty {
+                    ForEach(visibleChildren + fresh) { child in
+                        CommentThread(comment: child, post: post, depth: depth + 1, added: added, onReply: onReply)
                     }
                 }
-            if expanded || !fresh.isEmpty {
-                ForEach(children + fresh) { child in
-                    CommentThread(comment: child, post: post, depth: depth + 1, added: added, onReply: onReply)
+                Group {
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else if let error {
+                        Button(error) { Task { await load(more: expanded) } }
+                            .font(.system(size: 13)).foregroundStyle(Theme.danger)
+                    } else if !expanded && total > 0 {
+                        Button(L10n.f("comments.showReplies", total)) { Task { await load(more: false) } }
+                    } else if expanded && cursor != nil {
+                        Button(L10n.t("comments.moreReplies")) { Task { await load(more: true) } }
+                    }
                 }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .buttonStyle(.borderless)
+                .padding(.leading, indent + Theme.Metrics.rowPadding + 44)
+                .padding(.bottom, (loading || error != nil || (!expanded && total > 0) || (expanded && cursor != nil)) ? 8 : 0)
             }
-            Group {
-                if loading {
-                    ProgressView().controlSize(.small)
-                } else if let error {
-                    Button(error) { Task { await load(more: expanded) } }
-                        .font(.system(size: 13)).foregroundStyle(Theme.danger)
-                } else if !expanded && total > 0 {
-                    Button(L10n.f("comments.showReplies", total)) { Task { await load(more: false) } }
-                } else if expanded && cursor != nil {
-                    Button(L10n.t("comments.moreReplies")) { Task { await load(more: true) } }
-                }
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.accent)
-            .buttonStyle(.borderless)
-            .padding(.leading, indent + Theme.Metrics.rowPadding + 44)
-            .padding(.bottom, (loading || error != nil || (!expanded && total > 0) || (expanded && cursor != nil)) ? 8 : 0)
         }
     }
 
@@ -234,9 +244,16 @@ struct CommentThread: View {
 }
 
 struct CommentRow: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
     let comment: Comment
+    var post: FeedItem? = nil
     var onReply: (() -> Void)? = nil
+
+    private var canModerate: Bool {
+        guard let post else { return false }
+        return model.moderation.canModerateComment(comment, on: post)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -248,6 +265,20 @@ struct CommentRow: View {
                         .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
                     if let date = comment.createdAt {
                         Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    if let post, canModerate {
+                        Menu {
+                            ModerationCommentMenuSection(comment: comment, post: post)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.muted)
+                                .frame(minWidth: 28, minHeight: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L10n.t("post.more"))
                     }
                 }
                 if let to = comment.replyToUsername {
@@ -274,6 +305,24 @@ struct CommentRow: View {
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
         .padding(.vertical, 10)
+        .modifier(CommentModerationContextMenu(comment: comment, post: post, enabled: canModerate))
+    }
+}
+
+private struct CommentModerationContextMenu: ViewModifier {
+    let comment: Comment
+    let post: FeedItem?
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled, let post {
+            content.contextMenu {
+                ModerationCommentMenuSection(comment: comment, post: post)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -284,6 +333,7 @@ struct CommentRow: View {
 struct ArticleReaderView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.dismiss) private var dismiss
     let item: FeedItem
 
     @State private var detail: ArticleDetail?
@@ -299,7 +349,7 @@ struct ArticleReaderView: View {
     private var client: SiteClient? { model.clients[item.key.site] }
 
     var body: some View {
-        let shown = detail?.item ?? item
+        let shown = model.postActions.current(detail?.item ?? item)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let cover = shown.coverURL {
@@ -326,6 +376,7 @@ struct ArticleReaderView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
                     .accessibilityAddTraits(.isButton)
+                    ModerationStatusBadges(item: shown)
                     Hairline()
                     if let error {
                         VStack(spacing: 10) {
@@ -368,6 +419,15 @@ struct ArticleReaderView: View {
                 ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
+            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.moderation.canModerate(shown) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { PostMenuItems(item: shown) } label: { Image(systemName: "ellipsis.circle") }
+                        .accessibilityLabel(L10n.t("post.more"))
+                }
+            }
+        }
+        .onChange(of: model.postActions.isRemoved(item) || model.postActions.isRemoved(shown)) { _, gone in
+            if gone { dismiss() }
         }
         .task {
             guard detail == nil else { return }

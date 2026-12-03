@@ -15,6 +15,8 @@ public protocol SiteClient: AnyObject, Sendable {
 
     // Session
     func restoredAccount() async -> Account?
+    /// Refreshes account metadata (including server role) for an existing session.
+    func refreshAccount() async throws -> Account?
     func signIn(identifier: String, password: String) async throws -> Account
     func signOut() async
 
@@ -73,9 +75,44 @@ public protocol SiteClient: AnyObject, Sendable {
     func commentReplies(of comment: Comment, on post: FeedItem, cursor: String?) async throws -> CommentPage
     /// Sends text with photos and/or a quoted message. Plain text goes through `send`.
     func send(_ message: OutgoingMessage, to conversation: ConversationKey, clientID: String) async throws -> ChatMessage
+
+    // Moderation (Teswirler MODERATOR / ADMIN)
+    func moderationRules() async throws -> [ModerationRule]
+    func pendingReportsCount() async throws -> Int
+    func moderateContent(_ item: FeedItem, action: ContentModerationAction, payload: ModerationActionPayload) async throws
+    func setArticleRecommended(_ item: FeedItem, recommended: Bool) async throws
+    func deleteModerationComment(_ comment: Comment, on post: FeedItem, payload: ModerationActionPayload) async throws
+    func moderationUserStatus(username: String, userID: String?) async throws -> ModerationUserStatus?
+    func setUserBlocked(_ userID: String, blocked: Bool, reason: String?) async throws
+    func verifyContentModerationStatus(_ item: FeedItem) async throws -> ContentModerationStatus?
+    func verifyCommentExists(_ comment: Comment, on post: FeedItem) async throws -> Bool?
 }
 
 public extension SiteClient {
+    func refreshAccount() async throws -> Account? { await restoredAccount() }
+    func moderationRules() async throws -> [ModerationRule] { throw APIError.notSupported("mod.unsupported") }
+    func pendingReportsCount() async throws -> Int { throw APIError.notSupported("mod.unsupported") }
+    func moderateContent(_ item: FeedItem, action: ContentModerationAction, payload: ModerationActionPayload) async throws {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func setArticleRecommended(_ item: FeedItem, recommended: Bool) async throws {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func deleteModerationComment(_ comment: Comment, on post: FeedItem, payload: ModerationActionPayload) async throws {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func moderationUserStatus(username: String, userID: String?) async throws -> ModerationUserStatus? {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func setUserBlocked(_ userID: String, blocked: Bool, reason: String?) async throws {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func verifyContentModerationStatus(_ item: FeedItem) async throws -> ContentModerationStatus? {
+        throw APIError.notSupported("mod.unsupported")
+    }
+    func verifyCommentExists(_ comment: Comment, on post: FeedItem) async throws -> Bool? {
+        throw APIError.notSupported("mod.unsupported")
+    }
     func activity() async throws -> ActivitySummary { throw APIError.notSupported("notif.unsupported") }
     func notificationPage(cursor: String?) async throws -> NotificationPage { throw APIError.notSupported("notif.unsupported") }
     func setLike(_ item: FeedItem, on: Bool) async throws -> PostState? { throw APIError.notSupported("action.unsupported") }

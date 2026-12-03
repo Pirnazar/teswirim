@@ -46,6 +46,7 @@ public actor TeswirlerClient: SiteClient {
         caps.deletePosts = true
         caps.follow = true
         caps.search = true
+        caps.moderation = true
         caps.chatPeopleSearch = true
         return caps
     }()
@@ -168,6 +169,15 @@ public actor TeswirlerClient: SiteClient {
         return poll.withPercentages()
     }
 
+    static func blockedFlag(_ j: JSONValue) -> Bool? {
+        if let blocked = j.first("blocked", "isBlocked")?.bool { return blocked }
+        if let status = j["status"]?.text?.uppercased() {
+            if status == "BLOCKED" || status == "HIDDEN" { return true }
+            if status == "ACTIVE" || status == "PUBLISHED" { return false }
+        }
+        return nil
+    }
+
     static func pikir(_ j: JSONValue) -> FeedItem? {
         guard let id = j["id"]?.text, let date = j["createdAt"]?.date else { return nil }
         var item = FeedItem(
@@ -178,6 +188,7 @@ public actor TeswirlerClient: SiteClient {
         item.poll = poll(j["poll"])
         item.likedByMe = j["isLikedByMe"]?.bool
         item.savedByMe = j["isSavedByMe"]?.bool
+        item.isHiddenByModeration = blockedFlag(j) ?? false
         return item
     }
 
@@ -191,6 +202,8 @@ public actor TeswirlerClient: SiteClient {
             webURL: web.appendingPathComponent(slug), detailRef: slug)
         item.likedByMe = j["isLikedByMe"]?.bool
         item.savedByMe = j["isSavedByMe"]?.bool
+        item.isRecommended = j["isRecommended"]?.bool
+        item.isHiddenByModeration = blockedFlag(j) ?? false
         return item
     }
 
@@ -300,13 +313,16 @@ public actor TeswirlerClient: SiteClient {
 
     static func profile(_ j: JSONValue) -> Profile? {
         guard let username = j["username"]?.text else { return nil }
-        return Profile(
+        var profile = Profile(
             site: .teswirler, userID: j["id"]?.text, username: username, name: j["name"]?.text ?? "",
             avatarURL: j["avatar"]?.url, coverURL: j["coverImage"]?.url, bio: j.first("bio", "about")?.text,
             subtitle: j["address"]?.text, followers: j["followersCount"]?.int, following: j["followingCount"]?.int,
             posts: j.first("teswirsCount", "postsCount")?.int, articles: j["blogsCount"]?.int, badge: j["badge"]?["name"]?.text,
             tabs: [.posts, .articles], webURL: URL(string: web.absoluteString + "/@" + username.urlPathEscaped) ?? web)
             .with(follow: j["isFollowedByMe"]?.bool.map { $0 ? .following : FollowState.none })
+        profile.role = j["role"]?.text.map(AccountRole.init(rawRole:))
+        profile.isBlocked = j.first("blocked", "isBlocked")?.bool
+        return profile
     }
 
     /// `GET /pikirler/user/{u}` and `/blogs/user/{u}`: `{items, hasMore}`, paged with `skip` (checked live).
@@ -340,14 +356,32 @@ public actor TeswirlerClient: SiteClient {
 
     public func restoredAccount() async -> Account? { session.account }
 
+    static func account(from me: JSONValue, fallbackID: String? = nil, fallbackUsername: String? = nil) -> Account? {
+        guard let id = me["id"]?.text ?? fallbackID else { return nil }
+        let role = me["role"]?.text.map(AccountRole.init(rawRole:))
+        return Account(site: .teswirler, userID: id, username: me["username"]?.text ?? fallbackUsername ?? "",
+                       name: me["name"]?.text ?? "", avatarURL: me["avatar"]?.url, role: role)
+    }
+
+    public func refreshAccount() async throws -> Account? {
+        guard let previous = session.account else { return nil }
+        let me = try await getData(path: "/auth/me", query: [], auth: true)
+        guard session.account?.userID == previous.userID else { return nil }
+        guard let account = Self.account(from: me, fallbackID: previous.userID, fallbackUsername: previous.username),
+              account.userID == previous.userID else {
+            throw APIError.decoding("auth/me")
+        }
+        session.account = account
+        persist()
+        return account
+    }
+
     public func signIn(identifier: String, password: String) async throws -> Account {
         http.clearCookies()
         session = StoredSession()
         try await authenticate("/auth/login", body: .object(["identifier": .string(identifier), "password": .string(password)]))
         let me = try await getData(path: "/auth/me", query: [], auth: true)
-        guard let id = me["id"]?.text else { throw APIError.decoding("auth/me") }
-        let account = Account(site: .teswirler, userID: id, username: me["username"]?.text ?? identifier,
-                              name: me["name"]?.text ?? "", avatarURL: me["avatar"]?.url)
+        guard let account = Self.account(from: me, fallbackUsername: identifier) else { throw APIError.decoding("auth/me") }
         session.account = account
         persist()
         return account
@@ -736,6 +770,169 @@ public actor TeswirlerClient: SiteClient {
             path = "/pikirler/" + teswir.urlPathEscaped
         }
         return URL(string: web.absoluteString + path)
+    }
+
+    // MARK: - Moderation
+
+    /// `GET /moderation/rules` → array of `{no, title, ...}` rules in `data`.
+    public func moderationRules() async throws -> [ModerationRule] {
+        guard session.account != nil || session.accessToken != nil else { throw APIError.signInRequired }
+        let data = try await getData(path: "/moderation/rules", query: [], auth: true)
+        return data.listItems.compactMap(Self.moderationRule).sorted { $0.no < $1.no }
+    }
+
+    static func moderationRule(_ j: JSONValue) -> ModerationRule? {
+        guard let no = j["no"]?.int, let title = j["title"]?.text else { return nil }
+        return ModerationRule(no: no, title: title)
+    }
+
+    /// `GET /admin/reports/pending-count` → `{count}`. Can be used to confirm `/admin/*` access.
+    public func pendingReportsCount() async throws -> Int {
+        guard session.account != nil || session.accessToken != nil else { throw APIError.signInRequired }
+        let data = try await getData(path: "/admin/reports/pending-count", query: [], auth: true)
+        guard let count = data["count"]?.int ?? data.int else { throw APIError.decoding("reports/pending-count") }
+        return count
+    }
+
+    /// `PATCH /admin/{pikirler|blogs}/{id}/{block|unblock}` or `DELETE /admin/{pikirler|blogs}/{id}`.
+    /// Separate from own-post deletion (`DELETE /pikirler/{id}`).
+    public func moderateContent(_ item: FeedItem, action: ContentModerationAction, payload: ModerationActionPayload) async throws {
+        guard item.key.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        guard !item.key.id.isEmpty, !item.isLinkStub else { throw APIError.decoding("content id") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let endpoint = ModerationPolicy.contentActionEndpoint(id: item.key.id, kind: item.kind, action: action)
+        let url = URL(string: Self.api.absoluteString + endpoint.path)!
+        let body = payload.jsonBody(includeRule: action == .hide || action == .delete)
+        _ = try await sendAuthorized(.json(endpoint.method, url, body: body))
+    }
+
+    /// `PATCH /admin/blogs/{id}/recommend` with `{recommended: true, priority: 0}` or `{recommended: false}`.
+    public func setArticleRecommended(_ item: FeedItem, recommended: Bool) async throws {
+        guard item.key.site == .teswirler, item.kind == .article else { throw APIError.notSupported("mod.unsupported") }
+        guard !item.key.id.isEmpty, !item.isLinkStub else { throw APIError.decoding("blog id") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let url = URL(string: Self.api.absoluteString + "/admin/blogs/\(item.key.id.urlPathEscaped)/recommend")!
+        _ = try await sendAuthorized(.json("PATCH", url, body: ModerationPolicy.recommendBody(recommended: recommended)))
+    }
+
+    /// `DELETE /admin/pikir-comments/{commentId}` or `DELETE /admin/blog-comments/{commentId}` (also deletes replies).
+    public func deleteModerationComment(_ comment: Comment, on post: FeedItem, payload: ModerationActionPayload) async throws {
+        guard comment.key.site == .teswirler, post.key.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        guard !comment.key.id.isEmpty else { throw APIError.decoding("comment id") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let path = ModerationPolicy.deleteCommentPath(commentID: comment.key.id, postKind: post.kind)
+        let url = URL(string: Self.api.absoluteString + path)!
+        _ = try await sendAuthorized(.json("DELETE", url, body: payload.jsonBody(includeRule: true)))
+    }
+
+    /// `GET /admin/users?search={username}&skip=0&take=20` → exact ID match when an ID is available.
+    public func moderationUserStatus(username: String, userID: String?) async throws -> ModerationUserStatus? {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let query: [URLQueryItem] = [
+            .init(name: "search", value: username),
+            .init(name: "skip", value: "0"),
+            .init(name: "take", value: "20"),
+        ]
+        let data = try await getData(path: "/admin/users", query: query, auth: true)
+        let users = data.listItems.compactMap(Self.moderationUser)
+        if let userID { return users.first(where: { $0.userID == userID }) }
+        let needle = username.lowercased()
+        return users.first(where: { $0.username.lowercased() == needle })
+    }
+
+    static func moderationUser(_ j: JSONValue) -> ModerationUserStatus? {
+        guard let id = j["id"]?.text,
+              let username = j["username"]?.text,
+              let blocked = j["blocked"]?.bool else { return nil }
+        return ModerationUserStatus(
+            userID: id,
+            username: username,
+            name: j["name"]?.text ?? "",
+            role: j["role"]?.text.map(AccountRole.init(rawRole:)),
+            blocked: blocked
+        )
+    }
+
+    /// `PATCH /admin/users/{userId}/block` or `/unblock` with optional `{reason}`.
+    public func setUserBlocked(_ userID: String, blocked: Bool, reason: String?) async throws {
+        guard !userID.isEmpty else { throw APIError.decoding("user id") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let suffix = blocked ? "block" : "unblock"
+        let url = URL(string: Self.api.absoluteString + "/admin/users/\(userID.urlPathEscaped)/\(suffix)")!
+        let body = ModerationActionPayload(reason: reason).jsonBody(includeRule: false)
+        _ = try await sendAuthorized(.json("PATCH", url, body: body))
+    }
+
+    /// Reconciles the current server state of a Pikir or Blog article (used after write timeouts or unknown states).
+    public func verifyContentModerationStatus(_ item: FeedItem) async throws -> ContentModerationStatus? {
+        guard item.key.site == .teswirler, !item.key.id.isEmpty, !item.isLinkStub else { return nil }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let path = item.kind == .article ? "/admin/blogs" : "/admin/pikirler"
+        var baseQuery: [URLQueryItem] = [
+            .init(name: "skip", value: "0"),
+            .init(name: "take", value: "50"),
+        ]
+        if !item.author.username.isEmpty && item.author.username != "?" {
+            baseQuery.append(.init(name: "author", value: item.author.username))
+        }
+        let blockedQuery = baseQuery + [.init(name: "blocked", value: "true")]
+        let activeQuery = baseQuery + [.init(name: "blocked", value: "false")]
+        async let blockedCall = getData(path: path, query: blockedQuery, auth: true)
+        async let activeCall = getData(path: path, query: activeQuery, auth: true)
+        let blockedPage = try await blockedCall
+        let activePage = try await activeCall
+        let blockedItems = Self.moderationItems(blockedPage)
+        let activeItems = Self.moderationItems(activePage)
+        let blocked = blockedItems?.first { $0["id"]?.text == item.key.id }
+        let active = activeItems?.first { $0["id"]?.text == item.key.id }
+        if let found = blocked ?? active {
+            let inferredHidden: Bool? = blocked != nil && active != nil ? nil : blocked != nil
+            return ContentModerationStatus(exists: true, isHidden: Self.blockedFlag(found) ?? inferredHidden,
+                                           isRecommended: found["isRecommended"]?.bool)
+        }
+        if blockedItems != nil, activeItems != nil,
+           blockedPage["hasMore"]?.bool == false, activePage["hasMore"]?.bool == false {
+            return ContentModerationStatus(exists: false)
+        }
+        // Fallback: check public detail if the item is still active beyond the first 50 admin rows.
+        let detailPath = item.kind == .article
+            ? "/blogs/\(item.detailRef.urlPathEscaped)"
+            : "/pikirler/\(item.key.id.urlPathEscaped)"
+        if let detail = try? await getData(path: detailPath, query: [], auth: true), detail["id"]?.text == item.key.id {
+            return ContentModerationStatus(exists: true, isHidden: Self.blockedFlag(detail),
+                                           isRecommended: detail["isRecommended"]?.bool)
+        }
+        return nil
+    }
+
+    /// Reconciles whether a comment still exists on the server via `GET /admin/comments`.
+    public func verifyCommentExists(_ comment: Comment, on post: FeedItem) async throws -> Bool? {
+        guard comment.key.site == .teswirler, post.key.site == .teswirler, !comment.key.id.isEmpty else { return nil }
+        guard session.account != nil else { throw APIError.signInRequired }
+        var query: [URLQueryItem] = [
+            .init(name: "kind", value: post.kind == .article ? "blog" : "pikir"),
+            .init(name: "skip", value: "0"),
+            .init(name: "take", value: "30"),
+        ]
+        if !comment.author.username.isEmpty && comment.author.username != "?" {
+            query.append(.init(name: "author", value: comment.author.username))
+        } else {
+            let trimmed = comment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { query.append(.init(name: "q", value: String(trimmed.prefix(40)))) }
+        }
+        let data = try await getData(path: "/admin/comments", query: query, auth: true)
+        guard let items = Self.moderationItems(data) else { return nil }
+        if items.contains(where: { $0["id"]?.text == comment.key.id }) {
+            return true
+        }
+        return data["hasMore"]?.bool == false ? false : nil
+    }
+
+    // Absence can confirm deletion only when the response contains identifiable rows and explicit pagination.
+    private static func moderationItems(_ page: JSONValue) -> [JSONValue]? {
+        guard let items = page.array ?? page.first("items", "results", "data")?.array,
+              items.allSatisfy({ $0["id"]?.text?.isEmpty == false }) else { return nil }
+        return items
     }
 
     // MARK: - Transport

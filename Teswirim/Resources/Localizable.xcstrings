@@ -2262,6 +2262,703 @@
         }
       }
     },
+    "mod.article.recommend": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рекомендовать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maslahat ber"
+          }
+        }
+      }
+    },
+    "mod.article.unrecommend": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Снять рекомендацию"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maslahatdan aýyr"
+          }
+        }
+      }
+    },
+    "mod.badge.blockedUser": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблокирован"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloklanan"
+          }
+        }
+      }
+    },
+    "mod.badge.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыто"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gizlenen"
+          }
+        }
+      }
+    },
+    "mod.badge.recommended": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рекомендовано"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maslahat berlen"
+          }
+        }
+      }
+    },
+    "mod.comment.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить комментарий"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teswiri poz"
+          }
+        }
+      }
+    },
+    "mod.comment.deleteWarning": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаление также затронет все ответы на этот комментарий. Действие необратимо."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu amal teswire berlen ähli jogaplary hem pozar. Ony yzyna gaýtaryp bolmaz."
+          }
+        }
+      }
+    },
+    "mod.comment.onArticle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Комментарий к статье"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makala teswiri"
+          }
+        }
+      }
+    },
+    "mod.comment.onPikir": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Комментарий к Pikir"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pikir teswiri"
+          }
+        }
+      }
+    },
+    "mod.content.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poz"
+          }
+        }
+      }
+    },
+    "mod.content.deleteWarning": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаление необратимо — публикацию нельзя будет вернуть."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pozmak yzyna gaýtarylmaýar — ýazgyny täzeden dikeldip bolmaz."
+          }
+        }
+      }
+    },
+    "mod.content.hide": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gizle"
+          }
+        }
+      }
+    },
+    "mod.content.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть публикацию"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýazgyny yzyna gaýtar"
+          }
+        }
+      }
+    },
+    "mod.content.restoreShort": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yzyna gaýtar"
+          }
+        }
+      }
+    },
+    "mod.error.forbidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недостаточно прав для этого действия. Права аккаунта обновлены."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu amal üçin hukugyňyz ýeterlik däl. Hasabyň hukuklary täzelendi."
+          }
+        }
+      }
+    },
+    "mod.error.timeoutUnchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер не ответил вовремя. Состояние объекта проверено — изменение не применилось, можно повторить."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serwer wagtynda jogap bermedi. Obýektiň ýagdaýy barlandy — üýtgeşme girizilmedi, täzeden synanyşyp bilersiňiz."
+          }
+        }
+      }
+    },
+    "mod.error.timeoutUnverified": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер не ответил вовремя, и текущее состояние не удалось проверить. Сначала проверьте статус объекта."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serwer wagtynda jogap bermedi we häzirki ýagdaýy barlap bolmady. Gaýtadan ibermezden öň ýagdaýyny barlaň."
+          }
+        }
+      }
+    },
+    "mod.error.verifiedRetry": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Состояние объекта сверено с сервером — изменение не применилось. Теперь можно повторить отправку."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obýektiň ýagdaýy serwer bilen deňeşdirildi — üýtgeşme girizilmedi. Indi täzeden iberip bilersiňiz."
+          }
+        }
+      }
+    },
+    "mod.error.verifyFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сверить состояние объекта на сервере. Попробуйте позже."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obýektiň serwerdäki ýagdaýyny barlap bolmady. Soňrak synanyşyň."
+          }
+        }
+      }
+    },
+    "mod.form.loadingRules": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка правил…"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzgünler ýüklenýär…"
+          }
+        }
+      }
+    },
+    "mod.form.noRule": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без правила"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzgün saýlanmadyk"
+          }
+        }
+      }
+    },
+    "mod.form.noRuleFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без выбранного правила причина сохраняется только для журнала модерации."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzgün saýlanmasa, sebäp diňe moderasiýa žurnaly üçin saklanýar."
+          }
+        }
+      }
+    },
+    "mod.form.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Причина"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebäp"
+          }
+        }
+      }
+    },
+    "mod.form.reasonPlaceholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Укажите причину (необязательно)"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebäbini ýazyň (hökmany däl)"
+          }
+        }
+      }
+    },
+    "mod.form.rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Правило"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzgün"
+          }
+        }
+      }
+    },
+    "mod.form.ruleHeader": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нарушенное правило (Düzgünnama)"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bozulan düzgün (Düzgünnama)"
+          }
+        }
+      }
+    },
+    "mod.form.ruleSelectedFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автор получит уведомление, увидит причину и сможет подать апелляцию."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Awtor bildiriş alar, sebäbini görer we şikaýat (apellýasiýa) iberip biler."
+          }
+        }
+      }
+    },
+    "mod.form.strike": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Засчитать нарушение"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bozulma hökmünde hasaba al"
+          }
+        }
+      }
+    },
+    "mod.form.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Объект"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obýekt"
+          }
+        }
+      }
+    },
+    "mod.role.admin": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Администратор"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Administrator"
+          }
+        }
+      }
+    },
+    "mod.role.moderator": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модератор"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moderator"
+          }
+        }
+      }
+    },
+    "mod.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модерация"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moderasiýa"
+          }
+        }
+      }
+    },
+    "mod.status.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить статус"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýagdaýyny barla"
+          }
+        }
+      }
+    },
+    "mod.target.comment": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Комментарий"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teswir"
+          }
+        }
+      }
+    },
+    "mod.target.user": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пользователь"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ulanyjy"
+          }
+        }
+      }
+    },
+    "mod.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модерация на этом сайте недоступна"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saýtda moderasiýa elýeterli däl"
+          }
+        }
+      }
+    },
+    "mod.user.block": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблокировать пользователя"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ulanyjyny blokla"
+          }
+        }
+      }
+    },
+    "mod.user.blockScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Действие затронет аккаунт %1$@ (@%2$@) на Teswirler."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu amal Teswirler saýtyndaky %1$@ (@%2$@) hasabyna täsir eder."
+          }
+        }
+      }
+    },
+    "mod.user.blockShort": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблокировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blokla"
+          }
+        }
+      }
+    },
+    "mod.user.unblock": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разблокировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blokdan çykar"
+          }
+        }
+      }
+    },
+    "mod.user.unblockScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет разблокирован аккаунт %1$@ (@%2$@) на Teswirler."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teswirler saýtyndaky %1$@ (@%2$@) hasaby blokdan çykarylar."
+          }
+        }
+      }
+    },
     "notif.actorAndOthers": {
       "extractionState": "manual",
       "localizations": {
