@@ -372,8 +372,13 @@ public actor TeswirlerClient: SiteClient {
         r.setValue(Self.web.absoluteString, forHTTPHeaderField: "Origin")
         let result = try await http.send(r)
         guard (200..<300).contains(result.status) else {
-            if path == "/auth/refresh" && (result.status == 401 || result.status == 403) {
-                session = StoredSession(); vault.clear(); throw APIError.signInRequired
+            // Teswirler rejects invalid sessions with a JSON 401. A gateway block can also return 401 or 403.
+            if path == "/auth/refresh", result.status == 401,
+               (try? JSONValue(data: result.data))?["statusCode"]?.int == 401 {
+                http.clearCookies()
+                session = StoredSession()
+                vault.clear()
+                throw APIError.signInRequired
             }
             throw APIError.http(status: result.status, message: Self.serverMessage(result.data))
         }
@@ -399,12 +404,6 @@ public actor TeswirlerClient: SiteClient {
 
     /// Access tokens are JWTs; refreshing a minute before `exp` avoids a burst of 401s in the first place.
     static let refreshMargin: TimeInterval = 60
-
-    private func refreshIfExpiring(now: Date = Date()) async throws {
-        guard let token = session.accessToken, let expiry = JWT.expiry(token),
-              expiry.timeIntervalSince(now) < Self.refreshMargin else { return }
-        try await refresh()
-    }
 
     private func persist() {
         session.cookies = http.exportCookies()
@@ -752,19 +751,33 @@ public actor TeswirlerClient: SiteClient {
     /// rejected the request without acting on it, so the retry cannot duplicate a write.
     private func sendAuthorized(_ request: URLRequest) async throws -> JSONValue {
         guard session.accessToken != nil || session.refreshToken != nil || session.account != nil else { throw APIError.signInRequired }
-        try? await refreshIfExpiring() // a failure here is handled by the 401 path below
+        let expiry = session.accessToken.flatMap(JWT.expiry)
+        var proactiveRefreshError: Error?
+        if refreshTask != nil || session.accessToken == nil || expiry.map({ $0.timeIntervalSinceNow < Self.refreshMargin }) == true {
+            do {
+                try await refresh()
+            } catch APIError.signInRequired {
+                throw APIError.signInRequired
+            } catch {
+                // Keep using a still-valid access token while Teswirler's refresh endpoint is unavailable.
+                guard let expiry, expiry.timeIntervalSinceNow > 0 else { throw error }
+                proactiveRefreshError = error
+            }
+        }
         for attempt in 0..<2 {
+            guard let used = session.accessToken else { throw APIError.signInRequired }
             var r = request
-            let used = session.accessToken
-            if let used { r.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization") }
+            r.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
             let result = try await http.send(r)
             if result.status == 401 && attempt == 0 {
-                // Another request may already have refreshed while this one was on the way: then just retry.
-                if session.accessToken == used || session.accessToken == nil { try await refresh() }
+                guard let current = session.accessToken else { throw APIError.signInRequired }
+                if current == used {
+                    // A timeout may have consumed the one-use refresh token. Avoid resending it on this request.
+                    if let proactiveRefreshError { throw proactiveRefreshError }
+                    try await refresh()
+                }
                 continue
             }
-            // Still 401 with a fresh token: this endpoint refuses the account; the session itself is fine.
-            if result.status == 401 { throw APIError.http(status: 401, message: Self.serverMessage(result.data)) }
             return try unwrap(result)
         }
         throw APIError.signInRequired
