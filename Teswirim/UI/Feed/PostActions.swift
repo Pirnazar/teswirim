@@ -35,6 +35,14 @@ final class PostActions {
     func state(_ item: FeedItem) -> PostState { states[item.key].map { $0.merged(over: item.state) } ?? item.state }
     func poll(_ item: FeedItem) -> Poll? { polls[item.key] ?? item.poll }
     func isRemoved(_ item: FeedItem) -> Bool { removed.contains(item.key) }
+    func markRemoved(_ key: ItemKey) { removed.insert(key) }
+    func clearSiteState(_ site: Site) {
+        states = states.filter { $0.key.site != site }
+        polls = polls.filter { $0.key.site != site }
+        removed = removed.filter { $0.site != site }
+        edited = edited.filter { $0.key.site != site }
+        follows = follows.filter { !$0.key.hasPrefix("\(site.rawValue):") }
+    }
 
     func canDelete(_ item: FeedItem) -> Bool {
         guard let caps = caps(item.key.site), caps.deletePosts, let me = accounts()[item.key.site] else { return false }

@@ -12,16 +12,23 @@ import XCTest
 /// Fake Teswirler auth: refresh tokens are single-use (rotated on every refresh, an old one gets 401),
 /// API calls accept only the current access token.
 final class RotatingAuthServer: URLProtocol {
+    enum RefreshFailure {
+        case timeout
+        case http(Int, String)
+    }
+
     private static let lock = NSLock()
     private static var refreshToken = "refresh-1"
     private static var accessToken = "access-0-expired"
     private static var generation = 1
+    private static var firstRefreshFailure: RefreshFailure?
     private(set) static var refreshCalls = 0
     private(set) static var rejectedRefreshes = 0
 
-    static func reset(currentAccess: String = "access-1") {
+    static func reset(currentAccess: String = "access-1", firstRefreshFailure: RefreshFailure? = nil) {
         lock.lock(); defer { lock.unlock() }
         refreshToken = "refresh-1"; accessToken = currentAccess; generation = 1; refreshCalls = 0; rejectedRefreshes = 0
+        self.firstRefreshFailure = firstRefreshFailure
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -51,15 +58,25 @@ final class RotatingAuthServer: URLProtocol {
             Thread.sleep(forTimeInterval: 0.15) // make concurrent refreshes overlap, as on a real network
             Self.lock.lock()
             Self.refreshCalls += 1
-            if sent == Self.refreshToken {
+            let failure = Self.firstRefreshFailure
+            Self.firstRefreshFailure = nil
+            switch failure {
+            case .timeout:
+                Self.lock.unlock()
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                return
+            case .http(let code, let body):
+                status = code
+                json = body
+            case nil where sent == Self.refreshToken:
                 Self.generation += 1
                 Self.refreshToken = "refresh-\(Self.generation)"
                 Self.accessToken = "access-\(Self.generation)"
                 json = #"{"data": {"token": {"accessToken": "\#(Self.accessToken)", "refreshToken": "\#(Self.refreshToken)"}}}"#
-            } else {
+            case nil:
                 Self.rejectedRefreshes += 1
                 status = 401
-                json = #"{"message": "Refresh token reused"}"#
+                json = #"{"statusCode": 401, "message": "Refresh token reused", "error": "Unauthorized"}"#
             }
             Self.lock.unlock()
         } else {
@@ -77,6 +94,12 @@ final class RotatingAuthServer: URLProtocol {
 }
 
 final class SessionRefreshTests: XCTestCase {
+    private func accessToken(expiringIn seconds: Int) -> String {
+        let payload = Data(#"{"sub":"me","exp":\#(Int(Date().timeIntervalSince1970) + seconds)}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        return "h.\(payload).s"
+    }
+
     private func signedInClient(access: String) -> (TeswirlerClient, SessionVault) {
         let vault = SessionVault(store: MemorySecretStore(), site: .teswirler)
         vault.save(StoredSession(accessToken: access, refreshToken: "refresh-1",
@@ -108,20 +131,63 @@ final class SessionRefreshTests: XCTestCase {
 
     /// A token that is about to expire is refreshed before the request, so no 401 burst happens at all.
     func testTokenNearExpiryIsRefreshedAhead() async throws {
-        let payload = Data(#"{"sub":"me","exp":\#(Int(Date().timeIntervalSince1970) + 10)}"#.utf8).base64EncodedString()
-            .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-        let nearlyExpired = "h.\(payload).s"
+        let nearlyExpired = accessToken(expiringIn: 10)
         RotatingAuthServer.reset(currentAccess: nearlyExpired) // still accepted by the server right now
         let (client, _) = signedInClient(access: nearlyExpired)
         _ = try await client.conversations(cursor: nil)
         XCTAssertEqual(RotatingAuthServer.refreshCalls, 1, "refreshed before it expired")
     }
 
+    func testProactiveRefreshTimeoutDoesNotImmediatelyResubmitTheToken() async throws {
+        RotatingAuthServer.reset(firstRefreshFailure: .timeout)
+        let (client, vault) = signedInClient(access: accessToken(expiringIn: -10))
+        do {
+            _ = try await client.conversations(cursor: nil)
+            XCTFail("should report the timeout")
+        } catch {
+            XCTAssertEqual(error as? APIError, .uncertain)
+        }
+        XCTAssertEqual(RotatingAuthServer.refreshCalls, 1)
+        XCTAssertEqual(vault.load()?.refreshToken, "refresh-1")
+
+        _ = try await client.conversations(cursor: nil)
+        XCTAssertEqual(RotatingAuthServer.refreshCalls, 2)
+        XCTAssertEqual(vault.load()?.refreshToken, "refresh-2")
+    }
+
+    func testProactiveTimeoutKeepsUsingAValidAccessToken() async throws {
+        let nearlyExpired = accessToken(expiringIn: 40)
+        RotatingAuthServer.reset(currentAccess: nearlyExpired, firstRefreshFailure: .timeout)
+        let (client, vault) = signedInClient(access: nearlyExpired)
+
+        _ = try await client.conversations(cursor: nil)
+        XCTAssertEqual(RotatingAuthServer.refreshCalls, 1)
+        XCTAssertEqual(vault.load()?.accessToken, nearlyExpired)
+    }
+
+    func testRefreshBlockedByAnIntermediaryKeepsTheStoredSession() async throws {
+        for code in [401, 403] {
+            RotatingAuthServer.reset(firstRefreshFailure: .http(code, "<html>Blocked</html>"))
+            let (client, vault) = signedInClient(access: "access-0-expired")
+            do {
+                _ = try await client.conversations(cursor: nil)
+                XCTFail("should report the HTTP error")
+            } catch {
+                XCTAssertEqual(error as? APIError, .http(status: code, message: nil))
+            }
+            XCTAssertNotNil(vault.load()?.account)
+
+            let relaunched = TeswirlerClient(vault: vault, http: SiteHTTP(protocolClasses: [RotatingAuthServer.self]))
+            _ = try await relaunched.conversations(cursor: nil)
+            XCTAssertEqual(vault.load()?.refreshToken, "refresh-2")
+        }
+    }
+
     /// Only an explicit rejection of the refresh itself ends the session.
     func testRejectedRefreshSignsOut() async {
         RotatingAuthServer.reset()
         let vault = SessionVault(store: MemorySecretStore(), site: .teswirler)
-        vault.save(StoredSession(accessToken: "access-0-expired", refreshToken: "stolen-or-revoked",
+        vault.save(StoredSession(accessToken: accessToken(expiringIn: -10), refreshToken: "stolen-or-revoked",
                                  account: Account(site: .teswirler, userID: "me", username: "me", name: "Me")))
         let client = TeswirlerClient(vault: vault, http: SiteHTTP(protocolClasses: [RotatingAuthServer.self]))
         do {
@@ -130,6 +196,7 @@ final class SessionRefreshTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? APIError, .signInRequired)
         }
+        XCTAssertEqual(RotatingAuthServer.refreshCalls, 1, "a rejected proactive refresh ends the request")
         XCTAssertNil(vault.load(), "session cleared only after the server refused the refresh")
     }
 }

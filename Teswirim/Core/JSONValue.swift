@@ -147,7 +147,9 @@ public enum JSONValue: Hashable, Sendable {
         switch self {
         case .null: return NSNull()
         case .bool(let b): return b
-        case .number(let n): return n
+        case .number(let n):
+            if let i = Int64(exactly: n) { return i }
+            return n
         case .string(let s): return s
         case .array(let a): return a.map { $0.toAny() }
         case .object(let o): return o.mapValues { $0.toAny() }

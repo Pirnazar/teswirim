@@ -45,6 +45,8 @@ final class AppModel {
     let notificationList: NotificationsStore
     /// Likes, reposts, bookmarks, votes, edits, deletions and follows, shared by all screens.
     let postActions: PostActions
+    /// Teswirler moderation state (content hide/restore/delete, article recommend, comment delete, user block).
+    let moderation: ModerationStore
 
     var selectedTab: AppTab = .pikirler
     var routers: [AppTab: TabRouter] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, TabRouter()) })
@@ -75,8 +77,17 @@ final class AppModel {
         chats = ChatsStore(clients: clients)
         notificationList = NotificationsStore(clients: clients)
         postActions = PostActions(clients: clients)
+        moderation = ModerationStore(clients: clients)
         postActions.accounts = { [unowned self] in self.accounts }
         postActions.signInSite = { [unowned self] site in self.loginSite = site }
+        moderation.accounts = { [unowned self] in self.accounts }
+        moderation.onAccountUpdated = { [unowned self] site, account in
+            self.accounts[site] = account
+        }
+        moderation.onContentRemoved = { [unowned self] key in
+            self.postActions.markRemoved(key)
+        }
+        moderation.signInSite = { [unowned self] site in self.loginSite = site }
     }
 
     func router(_ tab: AppTab) -> TabRouter { routers[tab]! }
@@ -84,6 +95,30 @@ final class AppModel {
     func restoreSessions() async {
         for (site, client) in clients {
             accounts[site] = await client.restoredAccount()
+        }
+        // Refresh Teswirler account metadata (including server role) without blocking startup.
+        if accounts[.teswirler] != nil {
+            Task { await refreshAccount(.teswirler) }
+        }
+    }
+
+    /// Updates saved account details (including Teswirler role via `GET /auth/me`).
+    func refreshAccount(_ site: Site) async {
+        guard let client = clients[site], let previous = accounts[site] else { return }
+        do {
+            if let refreshed = try await client.refreshAccount(), accounts[site]?.userID == previous.userID {
+                accounts[site] = refreshed
+                if site == .teswirler && previous.role != refreshed.role && !refreshed.canModerateTeswirler {
+                    moderation.reset(site: .teswirler)
+                }
+            }
+        } catch let error as APIError where error == .signInRequired {
+            guard accounts[site]?.userID == previous.userID else { return }
+            accounts[site] = nil
+            postActions.clearSiteState(site)
+            moderation.reset(site: site)
+        } catch {
+            // Keep cached session on transient offline / server errors.
         }
     }
 
@@ -93,6 +128,9 @@ final class AppModel {
         guard let client = clients[site] else { return }
         let account = try await client.signIn(identifier: identifier, password: password)
         accounts[site] = account
+        postActions.clearSiteState(site)
+        moderation.reset(site: site)
+        prefetched = prefetched.filter { $0.key.site != site }
         await chats.reload(site, signedIn: true)
         await notificationList.reload(site)
         await notifications.check()
@@ -101,6 +139,9 @@ final class AppModel {
     func signOut(_ site: Site) async {
         await clients[site]?.signOut()
         accounts[site] = nil
+        postActions.clearSiteState(site)
+        moderation.reset(site: site)
+        prefetched = prefetched.filter { $0.key.site != site }
         chats.clear(site)
         notifications.forget(site)
         notificationList.clear(site)

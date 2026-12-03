@@ -98,7 +98,17 @@ struct AccountsView: View {
                                 AvatarView(url: account.avatarURL, name: account.username, size: 36)
                                 VStack(alignment: .leading) {
                                     Text(account.name.isEmpty ? account.username : account.name).font(.system(size: 15, weight: .semibold))
-                                    Text("@\(account.username)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                                    HStack(spacing: 6) {
+                                        Text("@\(account.username)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                                        if account.canModerateTeswirler, let role = account.role {
+                                            Text(L10n.t(role == .admin ? "mod.role.admin" : "mod.role.moderator"))
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(Theme.accent)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Theme.accentSoft, in: Capsule())
+                                        }
+                                    }
                                 }
                             }
                             Button(L10n.t("accounts.signOut"), role: .destructive) { Task { await model.signOut(site) } }

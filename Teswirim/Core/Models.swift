@@ -112,6 +112,9 @@ public struct FeedItem: Identifiable, Hashable, Codable, Sendable {
     /// The site allows me to edit / delete it (Makalam `can_edit`, `can_delete`; Teswirler: my own post).
     public var canEdit: Bool?
     public var canDelete: Bool?
+    /// Teswirler moderation metadata when confirmed by the API (nil when unknown).
+    public var isRecommended: Bool?
+    public var isHiddenByModeration: Bool?
 
     public init(key: ItemKey, kind: ContentKind, author: Author, publishedAt: Date, text: String,
                 title: String? = nil, coverURL: URL? = nil, images: [MediaImage] = [],
@@ -189,8 +192,14 @@ public struct Account: Codable, Hashable, Sendable {
     public var username: String
     public var name: String
     public var avatarURL: URL?
-    public init(site: Site, userID: String, username: String, name: String, avatarURL: URL? = nil) {
-        self.site = site; self.userID = userID; self.username = username; self.name = name; self.avatarURL = avatarURL
+    /// Server-confirmed account role (nil for older saved sessions or sites without roles).
+    public var role: AccountRole?
+    public init(site: Site, userID: String, username: String, name: String, avatarURL: URL? = nil, role: AccountRole? = nil) {
+        self.site = site; self.userID = userID; self.username = username; self.name = name; self.avatarURL = avatarURL; self.role = role
+    }
+
+    public var canModerateTeswirler: Bool {
+        ModerationPolicy.canModerate(account: self, targetSite: .teswirler)
     }
 }
 
@@ -233,6 +242,8 @@ public struct SiteCapabilities: Sendable {
     public var editPosts = false
     public var deletePosts = false
     public var search = false
+    /// Site exposes moderator/admin actions for authorized roles.
+    public var moderation = false
     /// Chat message requests (accept / decline) and starting a chat from people search.
     public var chatRequests = false
     public var chatPeopleSearch = false

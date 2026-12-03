@@ -184,7 +184,7 @@ struct FeedRow: View {
     }
 }
 
-/// "Edit" and "Delete" for my own posts, where the site allows them.
+/// "Edit" and "Delete" for my own posts, plus Teswirler moderation actions when signed in as MODERATOR / ADMIN.
 struct PostMenuItems: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
@@ -197,6 +197,7 @@ struct PostMenuItems: View {
         if actions.canDelete(item) {
             Button(role: .destructive) { actions.confirmDelete = item } label: { Label(L10n.t("post.delete"), systemImage: "trash") }
         }
+        ModerationContentMenuSection(item: item)
     }
 }
 
@@ -230,10 +231,12 @@ struct AuthorLine: View {
 }
 
 struct PostRow: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
     let item: FeedItem
 
     var body: some View {
+        let hidden = model.moderation.isContentHidden(item) == true
         VStack(alignment: .leading, spacing: 6) {
             if let by = item.repostedBy {
                 RepostHeader(author: by, site: item.key.site).padding(.leading, Theme.Metrics.avatar + 12)
@@ -243,7 +246,11 @@ struct PostRow: View {
                     .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
                     .accessibilityAddTraits(.isButton)
                 VStack(alignment: .leading, spacing: 4) {
-                    AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                    HStack(spacing: 4) {
+                        AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                        CardModerationMenuButton(item: item)
+                    }
+                    ModerationStatusBadges(item: item)
                     if item.isReply {
                         Text(L10n.t("post.isReply")).font(.system(size: 13)).foregroundStyle(Theme.muted)
                     }
@@ -253,8 +260,10 @@ struct PostRow: View {
                             .foregroundStyle(Theme.body)
                             .lineLimit(12)
                             .fixedSize(horizontal: false, vertical: true)
+                            .opacity(hidden ? 0.65 : 1)
                     }
                     PostAttachments(item: item)
+                        .opacity(hidden ? 0.65 : 1)
                     CountersRow(item: item).padding(.top, 6)
                 }
             }
@@ -266,15 +275,19 @@ struct PostRow: View {
 }
 
 struct ArticleRow: View {
+    @Environment(AppModel.self) private var model
     let item: FeedItem
 
     var body: some View {
+        let hidden = model.moderation.isContentHidden(item) == true
         VStack(alignment: .leading, spacing: 10) {
             if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
             HStack(spacing: 8) {
                 AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 24)
                 AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                CardModerationMenuButton(item: item)
             }
+            ModerationStatusBadges(item: item)
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let title = item.title {
@@ -291,6 +304,7 @@ struct ArticleRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
+            .opacity(hidden ? 0.65 : 1)
             HStack(spacing: 6) {
                 if let minutes = item.readMinutes {
                     Text(L10n.f("article.minutes", minutes))

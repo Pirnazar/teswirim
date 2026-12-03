@@ -136,6 +136,9 @@ public struct Profile: Hashable, Sendable {
     public var canMessage: Bool
     /// Whether I follow this user (nil when signed out or unknown).
     public var followState: FollowState?
+    /// Confirmed server role and block status when provided by the API (nil when unknown).
+    public var role: AccountRole?
+    public var isBlocked: Bool?
     public var tabs: [ProfileTab]
     public var webURL: URL
     /// First page of the default tab when the profile request already carries it (Makalam).
