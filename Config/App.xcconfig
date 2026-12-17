@@ -5,4 +5,7 @@ CODE_SIGN_STYLE = Automatic
 // Extra Info.plist keys (background refresh); merged with the generated plist.
 INFOPLIST_FILE = Config/Teswirim-Info.plist
 
+// Enable for registered Makalam REST clients after integration testing.
+MAKALAM_REST_ENABLED = NO
+
 #include? "Local.xcconfig"

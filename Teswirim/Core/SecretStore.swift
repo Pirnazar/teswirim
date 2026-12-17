@@ -31,9 +31,13 @@ public struct StoredSession: Codable, Sendable, Equatable {
 public struct SessionVault: Sendable {
     let store: SecretStore
     let site: Site
-    public init(store: SecretStore, site: Site) { self.store = store; self.site = site }
-
-    private var key: String { "\(site.rawValue).session" }
+    private let key: String
+    public init(store: SecretStore, site: Site, sessionVariant: String? = nil) {
+        self.store = store
+        self.site = site
+        let prefix = sessionVariant.map { "\(site.rawValue).\($0)" } ?? site.rawValue
+        key = "\(prefix).session"
+    }
 
     public func load() -> StoredSession? {
         guard let data = store.read(key) else { return nil }

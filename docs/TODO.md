@@ -21,5 +21,6 @@
   - **APNs iOS Push**: Neither Teswirler nor Makalam has iOS APNs device registration/delivery (Web Push only).
   - **Native Google OAuth**: Neither site supports PKCE / custom-scheme code exchange for native apps.
   - **Makalam chronological public API & token auth**: Needed for strict chronological merging without cookie+CSRF scraping.
+  - **Makalam REST availability**: Obtain approved API access for Teswirim and verify the feed, article, chat, notification and authenticated write responses. Run `Tools\swift-win.cmd run --build-system native LiveCheck --makalam-rest` before enabling `MAKALAM_REST_ENABLED` for builds.
   - **Teswirler `Idempotency-Key` / `clientId`** on `POST /pikirler` and `POST /conversations/{id}/messages`, plus published character limit in `/auth/me`.
   - **Teswirler server privacy bug noted during research** (`[Historical]`): `GET /users/{username}` reportedly returned `email` and `birthday` fields publicly in unauthenticated responses (the iOS app ignores them, but the server should strip them).

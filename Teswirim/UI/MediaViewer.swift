@@ -33,19 +33,26 @@ struct MediaViewer: View {
 
             HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
-                        .frame(width: 40, height: 40).background(.black.opacity(0.5), in: Circle())
+                    Image(systemName: "xmark").font(Theme.Fonts.callout.weight(.semibold))
+                        .frame(width: Theme.Metrics.minTouch, height: Theme.Metrics.minTouch)
+                        .background(.black.opacity(0.55), in: Circle())
                 }
                 .accessibilityLabel(L10n.t("action.close"))
                 Spacer()
                 if media.count > 1 {
-                    Text("\(index + 1) / \(media.count)").font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    Text("\(index + 1) / \(media.count)")
+                        .font(Theme.Fonts.subheadlineSemibold)
+                        .monospacedDigit()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.55), in: Capsule())
                 }
                 Spacer()
                 if media.indices.contains(index) {
                     ShareLink(item: media[index].url) {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .bold))
-                            .frame(width: 40, height: 40).background(.black.opacity(0.5), in: Circle())
+                        Image(systemName: "square.and.arrow.up").font(Theme.Fonts.callout.weight(.semibold))
+                            .frame(width: Theme.Metrics.minTouch, height: Theme.Metrics.minTouch)
+                            .background(.black.opacity(0.55), in: Circle())
                     }
                     .accessibilityLabel(L10n.t("action.share"))
                 }

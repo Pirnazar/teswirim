@@ -89,8 +89,10 @@ struct PendingPhotosStrip: View {
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         Button { remove(index) } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 18))
-                                .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+                            Image(systemName: "xmark.circle.fill").font(.title3)
+                                .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.65))
+                                .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .topTrailing)
+                                .contentShape(Rectangle())
                         }
                         .offset(x: 6, y: -6)
                         .accessibilityLabel(L10n.t("chat.removePhoto"))
@@ -136,58 +138,67 @@ struct ReplyComposer: View {
                 } else {
                     if let comment = replyingTo {
                         HStack(spacing: 6) {
-                            Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12))
+                            Image(systemName: "arrowshape.turn.up.left").font(Theme.Fonts.caption)
                             Text(L10n.f("reply.to", comment.author.username)).lineLimit(1)
                             Spacer()
-                            Button { replyingTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
-                                .accessibilityLabel(L10n.t("action.cancel"))
+                            Button { replyingTo = nil } label: {
+                                Image(systemName: "xmark")
+                                    .font(Theme.Fonts.captionSemibold)
+                                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(L10n.t("action.cancel"))
                         }
-                        .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        .font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                     }
                     if !photos.isEmpty {
                         PendingPhotosStrip(photos: photos) { photos.remove(at: $0); key = UUID() }
                     }
                     if let error {
-                        Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                        Text(error).font(Theme.Fonts.footnote).foregroundStyle(Theme.danger)
                     }
                     HStack(alignment: .bottom, spacing: 8) {
                         if caps.replyImages > 0 {
                             PhotosPicker(selection: $picker, maxSelectionCount: max(1, caps.replyImages - photos.count), matching: .images) {
-                                Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.accent)
-                                    .frame(width: 36, height: 36)
+                                Image(systemName: "photo").font(.title3).foregroundStyle(Theme.accent)
+                                    .frame(width: Theme.Metrics.minTouch, height: Theme.Metrics.minTouch)
+                                    .contentShape(Rectangle())
                             }
                             .disabled(sending || photos.count >= caps.replyImages)
                             .accessibilityLabel(L10n.t("chat.addPhoto"))
                         }
                         TextField(L10n.f("reply.placeholder", site.displayName), text: $text, axis: .vertical)
+                            .font(Theme.Fonts.body)
                             .lineLimit(1...6)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
                             .focused($focused)
                             .disabled(sending)
                         Button { Task { await send() } } label: {
                             Group {
                                 if sending { ProgressView().tint(Theme.onAccent) } else {
-                                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                                    Image(systemName: "arrow.up").font(.body.weight(.bold))
                                 }
                             }
                             .foregroundStyle(Theme.onAccent)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 38, height: 38)
                             .background(Theme.accent, in: Circle())
+                            .frame(width: Theme.Metrics.minTouch, height: Theme.Metrics.minTouch)
+                            .contentShape(Rectangle())
                         }
                         .disabled(!canSend)
                         .opacity(canSend ? 1 : 0.4)
                         .accessibilityLabel(L10n.f("reply.send", site.displayName))
                     }
                     if let limit = caps.textLimit, text.count > limit - 50 {
-                        Text("\(text.count) / \(limit)").font(.system(size: 12))
+                        Text("\(text.count) / \(limit)").font(Theme.Fonts.monoFootnote)
                             .foregroundStyle(text.count > limit ? Theme.danger : Theme.muted)
                     }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Theme.bg)
+            .background(.bar)
             .overlay(alignment: .top) { Hairline() }
             .onChange(of: picker) { _, items in
                 guard !items.isEmpty else { return }

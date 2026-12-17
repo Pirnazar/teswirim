@@ -35,7 +35,7 @@ struct ProfileView: View {
                                   chatError: chatError) { Task { await startChat(profile) } }
                 } else if let error {
                     VStack(spacing: 12) {
-                        Text(error).font(.system(size: 14)).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
+                        Text(error).font(Theme.Fonts.subheadline).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
                             .multilineTextAlignment(.center)
                         HStack(spacing: 10) {
                             if loadGate.failure == .signInRequired {
@@ -55,7 +55,7 @@ struct ProfileView: View {
             if let profile {
                 if !profile.canViewContent {
                     Label(L10n.t("profile.private"), systemImage: "lock")
-                        .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        .font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity).padding(32)
                         .feedRow()
                 } else {
@@ -144,7 +144,7 @@ struct ProfileView: View {
             ProgressView().padding(24)
         } else if let itemsError {
             VStack(spacing: 8) {
-                Text(itemsError).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                Text(itemsError).font(Theme.Fonts.footnote).foregroundStyle(Theme.danger)
                 Button(L10n.t("action.retry")) { Task { await loadItems(reset: items.isEmpty) } }
                     .buttonStyle(PillButtonStyle(kind: .secondary))
             }
@@ -155,7 +155,7 @@ struct ProfileView: View {
             Button(L10n.t("feed.more")) { Task { await loadItems(reset: false) } }
                 .buttonStyle(PillButtonStyle(kind: .secondary)).padding(20)
         } else {
-            Text(L10n.t("feed.end")).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(24)
+            Text(L10n.t("feed.end")).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).padding(24)
         }
     }
 
@@ -272,60 +272,65 @@ private struct ProfileHeader: View {
             }
             .padding(.bottom, 38)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text(profile.displayName).font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.fg)
+                    Text(profile.displayName).font(.title2.bold()).foregroundStyle(Theme.fg)
                     SourceBadge(site: profile.site)
-                    if profile.isPrivate { Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                    if profile.isPrivate { Image(systemName: "lock.fill").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted) }
                 }
                 HStack(spacing: 6) {
-                    Text("@\(profile.username)").font(.system(size: 15)).foregroundStyle(Theme.muted)
+                    Text("@\(profile.username)").font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
                     if let badge = profile.badge {
-                        Text(badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Theme.accent.opacity(0.12), in: Capsule())
+                        Text(badge).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Theme.accentSoft, in: Capsule())
                     }
                     if let status = model.moderation.userStatus(for: profile), status.blocked {
                         Label(L10n.t("mod.badge.blockedUser"), systemImage: "person.slash")
                             .labelStyle(CompactLabelStyle())
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(Theme.Fonts.captionSemibold)
                             .foregroundStyle(Theme.danger)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Theme.dangerSoft, in: Capsule())
                     }
                 }
                 if let subtitle = profile.subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    Text(subtitle).font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
                 }
                 if let bio = profile.bio, !bio.isEmpty {
-                    RichText(bio, site: profile.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                    RichText(bio, site: profile.site).font(Theme.Fonts.body).lineSpacing(2).foregroundStyle(Theme.body)
                 }
                 counters.padding(.top, 2)
-                HStack(spacing: 10) {
-                    if showFollow {
-                        let state = model.postActions.followState(profile) ?? .none
-                        Button { Task { await model.postActions.toggleFollow(profile) } } label: {
-                            Text(L10n.t(state == .following ? "profile.following.button"
-                                        : state == .requested ? "profile.requested" : "profile.follow"))
-                        }
-                        .buttonStyle(PillButtonStyle(kind: state == .none ? .primary : .secondary))
-                    }
-                    if canMessage {
-                        Button(action: message) {
-                            HStack(spacing: 6) {
-                                if startingChat { ProgressView().controlSize(.small) }
-                                Text(L10n.t("profile.message"))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        if showFollow {
+                            let state = model.postActions.followState(profile) ?? .none
+                            Button {
+                                Haptics.light()
+                                Task { await model.postActions.toggleFollow(profile) }
+                            } label: {
+                                Text(L10n.t(state == .following ? "profile.following.button"
+                                            : state == .requested ? "profile.requested" : "profile.follow"))
                             }
+                            .buttonStyle(PillButtonStyle(kind: state == .none ? .accent : .secondary, compact: true))
                         }
-                        .buttonStyle(PillButtonStyle(kind: .primary))
-                        .disabled(startingChat)
+                        if canMessage {
+                            Button(action: message) {
+                                HStack(spacing: 6) {
+                                    if startingChat { ProgressView().controlSize(.small) }
+                                    Text(L10n.t("profile.message"))
+                                }
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .primary, compact: true))
+                            .disabled(startingChat)
+                        }
+                        Button(L10n.f("profile.openOnSite", profile.site.displayName)) { openURL(profile.webURL) }
+                            .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                     }
-                    Button(L10n.f("profile.openOnSite", profile.site.displayName)) { openURL(profile.webURL) }
-                        .buttonStyle(PillButtonStyle(kind: .secondary))
                 }
                 .padding(.top, 4)
                 if let chatError {
-                    Text(chatError).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                    Text(chatError).font(Theme.Fonts.footnote).foregroundStyle(Theme.danger)
                 }
             }
             .padding(.horizontal, Theme.Metrics.rowPadding)
@@ -340,13 +345,15 @@ private struct ProfileHeader: View {
     }
 
     private var counters: some View {
-        HStack(spacing: 16) {
-            counter(profile.followers, "profile.followers")
-            counter(profile.following, "profile.following")
-            counter(profile.posts, "profile.posts")
-            counter(profile.articles, "profile.articles")
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                counter(profile.followers, "profile.followers")
+                counter(profile.following, "profile.following")
+                counter(profile.posts, "profile.posts")
+                counter(profile.articles, "profile.articles")
+            }
+            .font(Theme.Fonts.subheadline)
         }
-        .font(.system(size: 14))
     }
 
     @ViewBuilder

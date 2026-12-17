@@ -153,10 +153,18 @@ public extension SiteClient {
 }
 
 public enum ClientFactory {
-    public static func make(store: SecretStore) -> [Site: SiteClient] {
-        [
+    public static func make(store: SecretStore, makalamRESTEnabled: Bool = false,
+                            makalamRegistration: MakalamClientRegistration? = nil) -> [Site: SiteClient] {
+        let makalam: SiteClient
+        if makalamRESTEnabled {
+            let vault = SessionVault(store: store, site: .makalam, sessionVariant: "rest")
+            makalam = MakalamRESTClient(vault: vault, registration: makalamRegistration)
+        } else {
+            makalam = MakalamClient(vault: SessionVault(store: store, site: .makalam))
+        }
+        return [
             .teswirler: TeswirlerClient(vault: SessionVault(store: store, site: .teswirler)),
-            .makalam: MakalamClient(vault: SessionVault(store: store, site: .makalam)),
+            .makalam: makalam,
         ]
     }
 }

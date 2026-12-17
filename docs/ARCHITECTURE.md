@@ -13,11 +13,12 @@
   - `SiteClient.swift`: Shared client abstractions/protocols.
   - `TeswirlerClient.swift`: NestJS REST client (`https://api.teswirler.com`, `{"data": ...}` envelope, JWT bearer + serialized `/auth/refresh` via httpOnly cookie).
   - `MakalamClient.swift`: React Router loader (`*.data` / `_routes=`) + Django session/CSRF client (`POST /login/_.data`, `POST /posts/action`, `POST /posts/upload`, `/chat-api/*`, Centrifugo WebSocket `wss://makalam.com/connection/websocket`).
+  - `MakalamRESTClient.swift`: optional JSON REST client using `/api/*`, Bearer authentication, a persistent device ID and optional official client registration. The web transport is selected by default while the REST feed and article endpoints return HTTP 403 to Teswirim.
 - **`Teswirim/Platform/`**:
   - `KeychainStore.swift`: Keychain storage (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), one item per site.
 - **`Teswirim/App/` & `Teswirim/UI/`**:
   - `AppModel.swift`, `TeswirimApp.swift`, `NotificationService.swift`, `TypingSession.swift`.
-  - Four-tab `TabView` (`Pikirler`, `Makalalar`, `Ýaz`, `Hatlar`) with independent `NavigationStack`s preserved in `TabRouter`.
+  - Four-tab `TabView` (`Pikirler`, `Makalalar`, `Hatlar`, `Gözleg`) with independent `NavigationStack`s preserved in `TabRouter`. Compose opens in a modal sheet. The theme uses semantic iOS colors, Dynamic Type, and serif article typography.
   - `UI/Feed/` (`FeedScreen`, `FeedStore`, `DetailViews`, `PostActions`, `ModerationStore`, `ModerationSheet`, `ReplyComposer`, `RichBlocks`, `EditPostSheet`), `UI/Chats/` (`ChatsScreen`, `ChatsStore`, `ChatView`, `ChatExtras`), `UI/Compose/` (`ComposeScreen`, `ComposeModel`), `UI/Profile/` (`ProfileView`), `UI/Notifications/` (`NotificationsScreen`, `NotificationsStore`), `UI/Search/` (`SearchScreen`), `UI/Account/` (`AccountViews`), `UI/MediaViewer.swift`, `UI/RemoteImage.swift`, `UI/Theme.swift`, `UI/Navigation.swift`.
 
 ## Data Flow & Site Integrations
@@ -29,6 +30,7 @@
 2. **Authentication & Session Management**:
    - **Teswirler**: `POST /auth/login` uses `X-Auth-Transport: cookie`, returns an access token, and sets the refresh cookie. The client attempts renewal about 60 seconds before JWT expiry. Concurrent requests share one refresh. The session is cleared when `/auth/refresh` returns HTTP 401 with JSON `statusCode: 401`.
    - **Makalam**: `GET /login/_.data` provides `csrftoken` cookie + `csrfToken`; `POST /login/_.data` establishes Django cookie session. Chat API uses `X-Chat-User` extracted from `sub` of `POST /chat-api/realtime/token`.
+   - **Makalam REST**: `POST /api/authentication/login/` requests token mode, and `GET /api/authentication/session/` validates the session. Build setting `MAKALAM_REST_ENABLED=YES` enables this transport for approved test builds. REST session credentials use the separate Keychain item `makalam.rest.session`.
    - **Google OAuth**: Unsupported in native app (server-side browser redirect flow on both sites without PKCE/custom-scheme code exchange).
 3. **Realtime & Notifications**:
    - Makalam chats subscribe to Centrifugo (`chat:user#{id}` and `typing:{id}`), backed by 20s polling fallback.

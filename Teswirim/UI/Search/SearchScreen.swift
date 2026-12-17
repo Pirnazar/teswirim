@@ -1,6 +1,23 @@
 import SwiftUI
 
-/// Magnifier in the feed toolbars.
+/// Dedicated Search tab wrapping `SearchScreen` in its own `NavigationStack`.
+struct SearchTabScreen: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var router = model.router(.gozleg)
+        NavigationStack(path: $router.path) {
+            SearchScreen(isRootTab: true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
+                }
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+        .routing(browse: { model.openBrowser($0) }) { route in router.path.append(route) }
+    }
+}
+
+/// Magnifier button kept for secondary screens if needed.
 struct SearchButton: View {
     @Environment(\.openRoute) private var openRoute
     var body: some View {
@@ -9,11 +26,11 @@ struct SearchButton: View {
     }
 }
 
-/// Search on both sites at once: people, posts or articles, merged and filterable by site. Each site pages on
-/// its own ("more from Makalam / Teswirler"); a site that fails shows its error without hiding the other.
+/// Search on both sites at once: people, posts or articles, merged and filterable by site.
 struct SearchScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
+    var isRootTab: Bool = false
 
     @State private var query = ""
     @State private var scope: SearchScope = .posts
@@ -24,7 +41,6 @@ struct SearchScreen: View {
     @State private var errors: [Site: String] = [:]
     @State private var loading = false
     @State private var searched = ""
-    @FocusState private var focused: Bool
 
     private var sites: [Site] {
         filter.sites.filter { model.clients[$0]?.capabilities.search == true }
@@ -32,29 +48,6 @@ struct SearchScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                    TextField(L10n.t("search.placeholder"), text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($focused)
-                        .onSubmit { Task { await run() } }
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted) }
-                            .accessibilityLabel(L10n.t("action.cancel"))
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                Picker(L10n.t("search.title"), selection: $scope) {
-                    ForEach(SearchScope.allCases, id: \.self) { Text(L10n.t("search.scope.\($0.rawValue)")).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-            .padding(.horizontal, Theme.Metrics.rowPadding)
-            .padding(.vertical, 8)
             FilterBar(filter: $filter)
             Hairline()
             List {
@@ -76,15 +69,21 @@ struct SearchScreen: View {
                 ForEach(sites.filter { cursors[$0] != nil }, id: \.self) { site in
                     Button(L10n.f("search.more", site.displayName)) { Task { await more(site) } }
                         .buttonStyle(PillButtonStyle(kind: .secondary))
-                        .frame(maxWidth: .infinity).padding(12)
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
                         .feedRow()
                 }
                 if loading {
                     ProgressView().frame(maxWidth: .infinity).padding(24).feedRow()
                 } else if searched.isEmpty {
-                    EmptyStateView(systemImage: "magnifyingglass", title: L10n.t("search.hint")).frame(maxWidth: .infinity).feedRow()
+                    EmptyStateView(systemImage: "magnifyingglass", title: L10n.t("search.hint"))
+                        .frame(maxWidth: .infinity)
+                        .feedRow()
                 } else if isEmpty {
-                    EmptyStateView(systemImage: "magnifyingglass", title: L10n.t("search.empty")).frame(maxWidth: .infinity).feedRow()
+                    ContentUnavailableView.search(text: searched)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity)
+                        .feedRow()
                 }
             }
             .listStyle(.plain)
@@ -94,9 +93,22 @@ struct SearchScreen: View {
         }
         .background(Theme.bg)
         .navigationTitle(L10n.t("search.title"))
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if searched.isEmpty { focused = true } }
+        .navigationBarTitleDisplayMode(isRootTab ? .large : .inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text(L10n.t("search.placeholder")))
+        .searchScopes($scope) {
+            ForEach(SearchScope.allCases, id: \.self) { s in
+                Text(L10n.t("search.scope.\(s.rawValue)")).tag(s)
+            }
+        }
+        .onSubmit(of: .search) { Task { await run() } }
         .onChange(of: scope) { _, _ in Task { await run() } }
+        .onChange(of: query) { _, value in
+            if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searched = ""
+                people = [:]; items = [:]; cursors = [:]; errors = [:]
+            }
+        }
         // Search while typing, after a short pause.
         .task(id: query) {
             guard query.trimmingCharacters(in: .whitespaces).count >= 2 else { return }
@@ -180,15 +192,25 @@ struct PersonRow: View {
                 AvatarView(url: person.avatarURL, name: person.displayName, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(person.displayName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+                        Text(person.displayName)
+                            .font(Theme.Fonts.subheadlineSemibold)
+                            .foregroundStyle(Theme.fg)
+                            .lineLimit(1)
                         SourceBadge(site: site)
                     }
-                    Text("@\(person.username)").font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text("@\(person.username)")
+                        .font(Theme.Fonts.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(Theme.Fonts.captionSemibold)
+                    .foregroundStyle(Theme.muted.opacity(0.6))
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, Theme.Metrics.rowPadding)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
             Hairline()
         }
         .contentShape(Rectangle())
@@ -227,13 +249,16 @@ struct TagScreen: View {
                 ForEach(filter.sites.filter { cursors[$0] != nil }, id: \.self) { site in
                     Button(L10n.f("search.more", site.displayName)) { Task { await load(site, more: true) } }
                         .buttonStyle(PillButtonStyle(kind: .secondary))
-                        .frame(maxWidth: .infinity).padding(12)
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
                         .feedRow()
                 }
                 if loading && merged.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(24).feedRow()
-                } else if !loading && merged.isEmpty && errors.isEmpty {
-                    EmptyStateView(systemImage: "number", title: L10n.t("tag.empty")).frame(maxWidth: .infinity).feedRow()
+                } else if merged.isEmpty && errors.isEmpty {
+                    EmptyStateView(systemImage: "number", title: L10n.t("tag.empty"))
+                        .frame(maxWidth: .infinity)
+                        .feedRow()
                 }
             }
             .listStyle(.plain)
@@ -244,28 +269,33 @@ struct TagScreen: View {
         .background(Theme.bg)
         .navigationTitle("#\(tag)")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if items.isEmpty { await loadAll() } }
+        .task { await loadAll() }
     }
 
     private func loadAll() async {
         loading = true
         defer { loading = false }
         await withTaskGroup(of: Void.self) { group in
-            for site in Site.allCases where model.clients[site]?.capabilities.search == true {
-                group.addTask { await load(site, more: false) }
-            }
+            for site in Site.allCases { group.addTask { await self.load(site, more: false) } }
         }
     }
 
     private func load(_ site: Site, more: Bool) async {
         guard let client = model.clients[site] else { return }
+        let cursor = more ? cursors[site] : nil
+        if more && cursor == nil { return }
         do {
-            let page = try await client.tagPage(tag, cursor: more ? cursors[site] : nil)
-            let known = Set((more ? items[site] ?? [] : []).map(\.key))
-            items[site] = (more ? items[site] ?? [] : []) + page.items.filter { !known.contains($0.key) }
+            let page = try await client.tagPage(tag, cursor: cursor)
+            if more {
+                let known = Set((items[site] ?? []).map(\.key))
+                items[site, default: []] += page.items.filter { !known.contains($0.key) }
+            } else {
+                items[site] = page.items
+            }
             cursors[site] = page.nextCursor
             errors[site] = nil
         } catch {
+            if !more { items[site] = [] }
             errors[site] = APIError.from(error).userMessage
         }
     }

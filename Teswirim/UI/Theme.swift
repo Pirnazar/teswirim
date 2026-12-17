@@ -1,49 +1,137 @@
 import SwiftUI
+import UIKit
 
-/// Visual language modelled on makalam.com (tokens from its `--mk-*` CSS variables):
-/// flat white/near-black surfaces, hairline dividers, one blue accent, Inter/SF text,
-/// 36pt round avatars, muted metadata and rounded quote boxes.
+/// Native iOS visual system for Teswirim:
+/// - Semantic iOS system surfaces (automatic Dark Mode base/elevated layers and Increase Contrast)
+/// - Caspian Teal-Blue brand accent (`#0E5A8A` light / `#58B4E8` dark, >= 7.3:1)
+/// - Distinct, non-colliding editorial source tints (Makalam Indigo / Teswirler Plum)
+/// - Dynamic Type typography pairing SF Pro (UI & Pikirler) with New York serif (Makalalar)
+/// - 44pt Apple HIG touch targets across interactive controls
 enum Theme {
-    static func dynamic(light: UInt32, dark: UInt32) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+    static func dynamic(light: UInt32, dark: UInt32,
+                        highContrastLight: UInt32? = nil,
+                        highContrastDark: UInt32? = nil) -> Color {
+        Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            let isHigh = traits.accessibilityContrast == .high
+            if isDark {
+                return UIColor(hex: isHigh ? (highContrastDark ?? dark) : dark)
+            } else {
+                return UIColor(hex: isHigh ? (highContrastLight ?? light) : light)
+            }
+        })
     }
 
-    static let bg = dynamic(light: 0xFFFFFF, dark: 0x101010)
-    static let surface = dynamic(light: 0xF4F4F4, dark: 0x1D1D1D)
-    static let raised = dynamic(light: 0xFFFFFF, dark: 0x181818)
-    static let border = dynamic(light: 0xE5E5E5, dark: 0x2A2A2A)
-    static let fg = dynamic(light: 0x0F0F0F, dark: 0xF3F3F3)
-    static let body = dynamic(light: 0x0F0F0F, dark: 0xE6E6E6)
-    static let muted = dynamic(light: 0x707070, dark: 0x8B8B8B)
-    static let accent = dynamic(light: 0x0B63CE, dark: 0x5AA8FF)
-    static let accentSoft = dynamic(light: 0xE8F1FC, dark: 0x14253A)
-    static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x101010)
-    static let like = dynamic(light: 0xE0245E, dark: 0xFF4F7B)
-    static let danger = dynamic(light: 0xC62828, dark: 0xFF6B6B)
-    static let dangerSoft = dynamic(light: 0xFDEEEE, dark: 0x2A1416)
-    static let warn = dynamic(light: 0x93590A, dark: 0xEEB04C)
-    static let warnSoft = dynamic(light: 0xFBF0DC, dark: 0x2C2210)
-    static let ok = dynamic(light: 0x0C7A48, dark: 0x41CF8F)
-    static let okSoft = dynamic(light: 0xE4F4EC, dark: 0x12281E)
-    static let mention = dynamic(light: 0x0B8A6F, dark: 0x41CF8F)
-    static let avatar = dynamic(light: 0xE5E7EB, dark: 0x26282C)
-    static let avatarFg = dynamic(light: 0x374151, dark: 0xC7CBD1)
-    static let inverse = dynamic(light: 0x0F0F0F, dark: 0xF3F3F3)
-    static let inverseFg = dynamic(light: 0xFFFFFF, dark: 0x101010)
+    // MARK: Semantic System Surfaces & Foreground
+    static let bg = Color(UIColor.systemBackground)
+    static let surface = Color(UIColor.secondarySystemBackground)
+    static let raised = Color(UIColor.tertiarySystemBackground)
+    static let border = Color(UIColor.separator)
+    static let fg = Color(UIColor.label)
+    static let body = Color(UIColor.label)
+    static let muted = Color(UIColor.secondaryLabel)
 
-    /// Source labels stay text-first; the tint only helps scanning.
+    // MARK: Brand Accent (Caspian Teal-Blue, >= 7.3:1 on light and dark)
+    static let accent = dynamic(light: 0x0E5A8A, dark: 0x58B4E8,
+                                highContrastLight: 0x094166, highContrastDark: 0x80CAFF)
+    static let accentSoft = dynamic(light: 0xE6F2F9, dark: 0x112838)
+    static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x000000)
+
+    // MARK: Signals (all >= 5.1:1 against their target surfaces)
+    static let like = dynamic(light: 0xD12055, dark: 0xFF6B93,
+                              highContrastLight: 0xA81440, highContrastDark: 0xFF8CAE)
+    static let danger = dynamic(light: 0xC62828, dark: 0xFF6B6B,
+                                highContrastLight: 0x9E1C1C, highContrastDark: 0xFF8A8A)
+    /// Solid red fill for white-text badges (5.62:1 light, 5.45:1 dark with #FFFFFF).
+    static let dangerFill = dynamic(light: 0xC62828, dark: 0xC92A2D,
+                                    highContrastLight: 0xA31B1B, highContrastDark: 0xB81F22)
+    static let dangerSoft = dynamic(light: 0xFDEEEE, dark: 0x2A1416)
+    static let warn = dynamic(light: 0x8C5208, dark: 0xF0B44F,
+                              highContrastLight: 0x6E3E04, highContrastDark: 0xFFC76E)
+    static let warnSoft = dynamic(light: 0xFBF0DC, dark: 0x2C2210)
+    static let ok = dynamic(light: 0x0B7042, dark: 0x41CF8F,
+                            highContrastLight: 0x075431, highContrastDark: 0x6CE3AD)
+    static let okSoft = dynamic(light: 0xE4F4EC, dark: 0x12281E)
+    /// Accessible @mention color (6.21:1 light, 9.53:1 dark).
+    static let mention = dynamic(light: 0x0A6E58, dark: 0x4CD8B0,
+                                 highContrastLight: 0x075242, highContrastDark: 0x7AE8C8)
+
+    static let avatar = Color(UIColor.secondarySystemFill)
+    static let avatarFg = Color(UIColor.secondaryLabel)
+    static let inverse = Color(UIColor.label)
+    static let inverseFg = Color(UIColor.systemBackground)
+
+    // MARK: Distinct Source Tints (never colliding with global accent)
+    static let makalamTint = dynamic(light: 0x3D4DB7, dark: 0x9AA8FF,
+                                     highContrastLight: 0x2B3894, highContrastDark: 0xBCC6FF)
+    static let teswirlerTint = dynamic(light: 0x7C3A8C, dark: 0xD49CE2,
+                                       highContrastLight: 0x5E286B, highContrastDark: 0xE4BAF0)
+
     static func sourceTint(_ site: Site) -> Color {
-        site == .makalam ? accent : dynamic(light: 0x6B4DE6, dark: 0xB9A6FF)
+        site == .makalam ? makalamTint : teswirlerTint
     }
 
     enum Metrics {
-        static let avatar: CGFloat = 36
+        static let avatar: CGFloat = 40
         static let rowPadding: CGFloat = 16
-        static let radius: CGFloat = 12
+        static let radius: CGFloat = 14
+        static let cardRadius: CGFloat = 16
         static let pill: CGFloat = 999
+        static let minTouch: CGFloat = 44
     }
 
-    static let readerBody = Font.system(size: 18, weight: .regular)
+    // MARK: Dynamic Type Typography Scale
+    enum Fonts {
+        static let body = Font.body
+        static let callout = Font.callout
+        static let headline = Font.headline
+        static let subheadline = Font.subheadline
+        static let subheadlineSemibold = Font.subheadline.weight(.semibold)
+        static let footnote = Font.footnote
+        static let footnoteSemibold = Font.footnote.weight(.semibold)
+        static let caption = Font.caption
+        static let captionSemibold = Font.caption.weight(.semibold)
+        static let caption2 = Font.caption2
+        static let caption2Semibold = Font.caption2.weight(.semibold)
+        static let monoFootnote = Font.system(.footnote, design: .monospaced)
+
+        /// New York serif pairing for long-form editorial articles (Makalalar).
+        static let articleTitle = Font.system(.title3, design: .serif, weight: .bold)
+        static let articleHeroTitle = Font.system(.title, design: .serif, weight: .bold)
+        static let articleExcerpt = Font.system(.subheadline, design: .serif)
+        static let readerBody = Font.system(.body, design: .serif)
+
+        static func readerHeading(_ level: Int) -> Font {
+            switch level {
+            case ...2: return Font.system(.title2, design: .serif, weight: .bold)
+            case 3: return Font.system(.title3, design: .serif, weight: .bold)
+            default: return Font.system(.headline, design: .serif, weight: .bold)
+            }
+        }
+    }
+
+    /// Kept for compatibility with existing reader views.
+    static let readerBody = Fonts.readerBody
+}
+
+enum Haptics {
+    static func light() {
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+    }
+
+    static func selection() {
+        #if canImport(UIKit)
+        UISelectionFeedbackGenerator().selectionChanged()
+        #endif
+    }
+
+    static func success() {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+    }
 }
 
 extension UIColor {
@@ -57,7 +145,7 @@ extension UIColor {
 
 struct Hairline: View {
     @Environment(\.displayScale) private var scale
-    var body: some View { Rectangle().fill(Theme.border).frame(height: 1 / max(scale, 1)) }
+    var body: some View { Rectangle().fill(Theme.border.opacity(0.65)).frame(height: 1 / max(scale, 1)) }
 }
 
 struct AvatarView: View {
@@ -69,7 +157,7 @@ struct AvatarView: View {
         ZStack {
             Theme.avatar
             Text(String(name.prefix(1)).uppercased())
-                .font(.system(size: size * 0.42, weight: .semibold))
+                .font(.system(size: max(11, size * 0.40), weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.avatarFg)
             if url != nil {
                 RemoteImage(url: url, points: size, placeholder: .clear)
@@ -77,21 +165,29 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .overlay(Circle().stroke(Theme.border.opacity(0.5), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
 
-/// Text label "Makalam" / "Teswirler" shown next to the author.
+/// Editorial source indicator ("Makalam" / "Teswirler") with distinct color and text label.
 struct SourceBadge: View {
     let site: Site
     var body: some View {
-        Text(site.displayName)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Theme.sourceTint(site))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Theme.sourceTint(site).opacity(0.12), in: Capsule())
-            .accessibilityLabel(Text(L10n.f("a11y.source", site.displayName)))
+        let tint = Theme.sourceTint(site)
+        HStack(spacing: 4) {
+            Circle()
+                .fill(tint)
+                .frame(width: 5, height: 5)
+            Text(site.displayName)
+                .font(Theme.Fonts.caption2Semibold)
+                .foregroundStyle(tint)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(tint.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(L10n.f("a11y.source", site.displayName)))
     }
 }
 
@@ -99,27 +195,40 @@ struct FilterBar: View {
     @Binding var filter: SiteFilter
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(SiteFilter.allCases) { option in
-                let selected = option == filter
-                Button {
-                    filter = option
-                } label: {
-                    Text(option.title)
-                        .font(.system(size: 14, weight: .semibold))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SiteFilter.allCases) { option in
+                    let selected = option == filter
+                    Button {
+                        if filter != option {
+                            Haptics.selection()
+                            filter = option
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if option != .all, let site = option.sites.first {
+                                Circle()
+                                    .fill(selected ? Theme.inverseFg : Theme.sourceTint(site))
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text(option.title)
+                                .font(Theme.Fonts.subheadlineSemibold)
+                        }
                         .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .padding(.vertical, 7)
                         .foregroundStyle(selected ? Theme.inverseFg : Theme.fg)
-                        .background(selected ? Theme.inverse : Color.clear, in: Capsule())
-                        .overlay(Capsule().stroke(selected ? Color.clear : Theme.border, lineWidth: 1))
+                        .background(selected ? Theme.inverse : Theme.surface, in: Capsule())
+                        .overlay(Capsule().stroke(selected ? Color.clear : Theme.border.opacity(0.5), lineWidth: 0.75))
+                        .frame(minHeight: Theme.Metrics.minTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, Theme.Metrics.rowPadding)
         }
-        .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .background(Theme.bg)
     }
 }
@@ -141,16 +250,22 @@ struct SourceErrorBanner: View {
     let retry: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warn)
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(Theme.Fonts.headline)
+                .foregroundStyle(Theme.warn)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.f("source.unavailable", site.displayName)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
-                Text(message).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
+                Text(L10n.f("source.unavailable", site.displayName))
+                    .font(Theme.Fonts.subheadlineSemibold)
+                    .foregroundStyle(Theme.fg)
+                Text(message)
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
             }
-            Spacer()
+            Spacer(minLength: 8)
             Button(L10n.t("action.retry"), action: retry)
-                .font(.system(size: 14, weight: .semibold))
-                .buttonStyle(PillButtonStyle(kind: .secondary))
+                .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
         }
         .padding(12)
         .background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
@@ -162,24 +277,37 @@ struct SourceErrorBanner: View {
 struct PillButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, accent }
     var kind: Kind = .primary
+    var compact: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .padding(.horizontal, 16)
-            .frame(minHeight: 36)
+            .font(compact ? Theme.Fonts.footnoteSemibold : Theme.Fonts.subheadlineSemibold)
+            .padding(.horizontal, compact ? 14 : 18)
+            .padding(.vertical, compact ? 8 : 10)
+            .frame(minHeight: Theme.Metrics.minTouch)
             .foregroundStyle(foreground)
             .background(background, in: Capsule())
-            .overlay(Capsule().stroke(kind == .secondary ? Theme.border : .clear, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .overlay(Capsule().stroke(kind == .secondary ? Theme.border : .clear, lineWidth: 0.75))
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 
     private var foreground: Color {
-        switch kind { case .primary: return Theme.inverseFg; case .secondary: return Theme.fg; case .accent: return Theme.onAccent }
+        switch kind {
+        case .primary: return Theme.inverseFg
+        case .secondary: return Theme.fg
+        case .accent: return Theme.onAccent
+        }
     }
 
     private var background: Color {
-        switch kind { case .primary: return Theme.inverse; case .secondary: return Theme.bg; case .accent: return Theme.accent }
+        switch kind {
+        case .primary: return Theme.inverse
+        case .secondary: return Theme.surface
+        case .accent: return Theme.accent
+        }
     }
 }
 
@@ -189,12 +317,14 @@ struct EmptyStateView: View {
     var message: String? = nil
 
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: systemImage).font(.system(size: 28)).foregroundStyle(Theme.muted)
-            Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.fg)
-            if let message { Text(message).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center) }
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
+            if let message {
+                Text(message)
+            }
         }
-        .padding(32)
+        .padding(.vertical, 24)
         .frame(maxWidth: .infinity)
     }
 }

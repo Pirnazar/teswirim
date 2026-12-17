@@ -19,15 +19,15 @@ struct EditPostSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     SourceBadge(site: item.key.site)
-                    Text(L10n.f("post.editOn", item.key.site.displayName)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(L10n.f("post.editOn", item.key.site.displayName)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                 }
                 TextEditor(text: $text)
-                    .font(.system(size: 16))
+                    .font(Theme.Fonts.body)
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
                 if let limit {
-                    Text("\(text.count) / \(limit)").font(.system(size: 12))
+                    Text("\(text.count) / \(limit)").font(Theme.Fonts.caption).monospacedDigit()
                         .foregroundStyle(text.count > limit ? Theme.danger : Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }

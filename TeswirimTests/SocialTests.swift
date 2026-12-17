@@ -94,7 +94,24 @@ final class SocialTests: XCTestCase {
         XCTAssertFalse(t.reposts, "Teswirler has no reposts")
         XCTAssertFalse(t.editPosts, "pikirler cannot be edited on Teswirler")
         XCTAssertTrue(m.likes && m.reposts && m.pollVoting && m.editPosts && m.deletePosts && m.follow && m.search)
-        XCTAssertFalse(m.bookmarks, "Makalam has no bookmarks")
+        XCTAssertFalse(m.bookmarks, "The existing web transport has no bookmark support")
         XCTAssertTrue(m.chatRequests && m.chatPeopleSearch)
+        let experimental = ClientFactory.make(store: MemorySecretStore(), makalamRESTEnabled: true)
+        XCTAssertTrue(clients[.makalam] is MakalamClient)
+        XCTAssertTrue(experimental[.makalam] is MakalamRESTClient)
+        XCTAssertTrue(experimental[.makalam]?.capabilities.bookmarks == true)
+    }
+
+    func testMakalamTransportsKeepTheirSessionsSeparate() {
+        let store = MemorySecretStore()
+        let web = SessionVault(store: store, site: .makalam)
+        let rest = SessionVault(store: store, site: .makalam, sessionVariant: "rest")
+        let account = Account(site: .makalam, userID: "42", username: "test", name: "Test")
+        web.save(StoredSession(cookies: Data([1]), account: account))
+        rest.save(StoredSession(accessToken: "example-token", account: account))
+
+        rest.clear()
+        XCTAssertNil(rest.load())
+        XCTAssertEqual(web.load()?.account, account)
     }
 }

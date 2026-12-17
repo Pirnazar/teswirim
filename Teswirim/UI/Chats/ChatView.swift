@@ -54,7 +54,7 @@ struct ChatView: View {
                         }
                         if let error {
                             VStack(spacing: 10) {
-                                Text(error).font(.system(size: 13)).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
+                                Text(error).font(Theme.Fonts.footnote).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
                                     .multilineTextAlignment(.center)
                                 HStack(spacing: 10) {
                                     if loadGate.failure == .signInRequired {
@@ -68,11 +68,11 @@ struct ChatView: View {
                             .padding(12)
                         }
                         if messages.isEmpty && !loading && error == nil {
-                            Text(L10n.t("chat.empty")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(32)
+                            Text(L10n.t("chat.empty")).font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted).padding(32)
                         }
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             if let day = dayLabel(at: index) {
-                                Text(day).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                                Text(day).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted)
                                     .padding(.horizontal, 10).padding(.vertical, 4)
                                     .background(Theme.surface, in: Capsule())
                                     .padding(.vertical, 8)
@@ -156,9 +156,9 @@ struct ChatView: View {
     /// Message request (Makalam `requests` folder): accept moves it to the chats, decline removes it.
     private var requestBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.t("chat.request.title")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+            Text(L10n.t("chat.request.title")).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
             Text(L10n.f("chat.request.text", conversation.peer?.displayName ?? conversation.title))
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                .font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
             HStack(spacing: 10) {
                 Button(L10n.t("chat.request.accept")) { Task { await answerRequest(true) } }
                     .buttonStyle(PillButtonStyle(kind: .primary))
@@ -215,13 +215,13 @@ struct ChatView: View {
             SourceBadge(site: site)
             if typing?.peerTyping == true {
                 Text(L10n.f("chat.typing", conversation.peer?.displayName ?? conversation.title))
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).lineLimit(1)
+                    .font(Theme.Fonts.footnoteSemibold).foregroundStyle(Theme.accent).lineLimit(1)
                     .transition(.opacity)
             } else if let account = model.account(site) {
                 Text(L10n.f("chat.sendingAs", account.username, site.displayName))
-                    .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    .font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).lineLimit(1)
             } else {
-                Text(L10n.f("chats.signedOut", site.displayName)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(L10n.f("chats.signedOut", site.displayName)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
         }
@@ -243,6 +243,7 @@ struct ChatView: View {
     /// Toggles my reaction at once, then keeps what the site answers (or what the next refresh brings).
     private func react(_ message: ChatMessage, _ emoji: String) async {
         guard let client, let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        Haptics.light()
         let before = messages[index].reactions
         let on = !before.contains { $0.emoji == emoji && $0.mine }
         messages[index].reactions = Self.toggled(before, emoji: emoji, on: on)
@@ -300,14 +301,19 @@ struct ChatView: View {
                     Rectangle().fill(Theme.accent).frame(width: 3, height: 30)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(reply.isMine ? L10n.t("chat.replyToSelf") : L10n.f("chat.replyTo", reply.senderName ?? conversation.title))
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                            .font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.accent)
                         Text(reply.text.isEmpty ? L10n.t("chat.attachment.photo") : reply.text)
-                            .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                            .font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer()
-                    Button { replyingTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
-                        .foregroundStyle(Theme.muted)
-                        .accessibilityLabel(L10n.t("action.cancel"))
+                    Button { replyingTo = nil } label: {
+                        Image(systemName: "xmark")
+                            .font(Theme.Fonts.captionSemibold)
+                            .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityLabel(L10n.t("action.cancel"))
                 }
                 .padding(.horizontal, 4)
             }
@@ -315,40 +321,46 @@ struct ChatView: View {
                 PendingPhotosStrip(files: files) { files.remove(at: $0) }
             }
             if let importError {
-                Text(importError).font(.system(size: 12)).foregroundStyle(Theme.danger)
+                Text(importError).font(Theme.Fonts.caption).foregroundStyle(Theme.danger)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 6) {
                 if let caps, caps.chatPhotos, model.account(site) != nil {
                     PhotosPicker(selection: $picker, maxSelectionCount: max(1, caps.chatMaxPhotos - files.count),
                                  matching: caps.chatVideos ? .any(of: [.images, .videos]) : .images) {
-                        Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(Theme.accent)
-                            .frame(width: 36, height: 36)
+                        Image(systemName: "photo").font(.title3).foregroundStyle(Theme.accent)
+                            .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                            .contentShape(Rectangle())
                     }
                     .disabled(sending || files.count >= caps.chatMaxPhotos)
                     .accessibilityLabel(L10n.t("chat.addPhoto"))
                 }
                 TextField(L10n.f("chat.placeholder", site.displayName), text: $text, axis: .vertical)
+                    .font(Theme.Fonts.body)
                     .lineLimit(1...5)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
                     .focused($focused)
                 Button {
+                    Haptics.light()
                     Task { await send() }
                 } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                    Image(systemName: "arrow.up")
+                        .font(Theme.Fonts.callout.weight(.bold))
                         .foregroundStyle(Theme.onAccent)
                         .frame(width: 36, height: 36)
                         .background(Theme.accent, in: Circle())
+                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                        .contentShape(Rectangle())
                 }
                 .disabled(!canSend)
                 .opacity(canSend ? 1 : 0.4)
                 .accessibilityLabel(L10n.f("chat.send", site.displayName))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Theme.bg)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.bar)
         .onChange(of: picker) { _, items in
             guard !items.isEmpty, let caps else { return }
             Task {
@@ -514,7 +526,7 @@ struct MessageBubble: View {
             if message.isMine { Spacer(minLength: 48) }
             VStack(alignment: message.isMine ? .trailing : .leading, spacing: 3) {
                 if showSender, let name = message.senderName {
-                    Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
+                    Text(name).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted).padding(.horizontal, 6)
                 }
                 bubble
                     .contextMenu {
@@ -545,8 +557,8 @@ struct MessageBubble: View {
                     HStack(spacing: 4) {
                         ForEach(message.reactions, id: \.emoji) { reaction in
                             Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji)
-                                .font(.system(size: 13))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .font(Theme.Fonts.footnote)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(reaction.mine ? Theme.accent.opacity(0.18) : Theme.surface, in: Capsule())
                                 .overlay(Capsule().stroke(reaction.mine ? Theme.accent : Theme.border, lineWidth: 1))
                                 .onTapGesture { if !reactions.isEmpty { onReact(reaction.emoji) } }
@@ -569,9 +581,9 @@ struct MessageBubble: View {
                     Rectangle().fill(message.isMine ? Theme.onAccent.opacity(0.6) : Theme.accent).frame(width: 3)
                     VStack(alignment: .leading, spacing: 1) {
                         if let name = reply.senderName {
-                            Text(name).font(.system(size: 12, weight: .semibold))
+                            Text(name).font(Theme.Fonts.captionSemibold)
                         }
-                        Text(reply.text).font(.system(size: 13)).lineLimit(2)
+                        Text(reply.text).font(Theme.Fonts.footnote).lineLimit(2)
                     }
                     .foregroundStyle(foreground.opacity(0.85))
                 }
@@ -592,11 +604,11 @@ struct MessageBubble: View {
                 }
             }
             if message.isDeleted {
-                Label(L10n.t("chat.deleted"), systemImage: "nosign").font(.system(size: 14).italic())
+                Label(L10n.t("chat.deleted"), systemImage: "nosign").font(Theme.Fonts.subheadline.italic())
                     .foregroundStyle(foreground.opacity(0.7))
             } else if !message.text.isEmpty {
                 RichText(message.text, site: site, onAccent: message.isMine)
-                    .font(.system(size: 15))
+                    .font(Theme.Fonts.callout)
                     .foregroundStyle(foreground)
                     .tint(message.isMine ? Theme.onAccent : Theme.accent)
             }
@@ -643,15 +655,15 @@ struct MessageBubble: View {
                 case .failed(let reason):
                     Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.danger)
                     Text(reason).foregroundStyle(Theme.danger).lineLimit(1)
-                    Button(L10n.t("action.retry"), action: retry).font(.system(size: 12, weight: .semibold))
+                    Button(L10n.t("action.retry"), action: retry).font(Theme.Fonts.captionSemibold)
                 case .unknown:
                     Image(systemName: "questionmark.circle").foregroundStyle(Theme.warn)
                     Text(L10n.t("chat.status.unknown")).foregroundStyle(Theme.warn)
-                    Button(L10n.t("action.retry"), action: retry).font(.system(size: 12, weight: .semibold))
+                    Button(L10n.t("action.retry"), action: retry).font(Theme.Fonts.captionSemibold)
                 }
             }
         }
-        .font(.system(size: 11))
+        .font(Theme.Fonts.caption2)
         .foregroundStyle(Theme.muted)
         .padding(.horizontal, 4)
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Notifications of both sites in one list: who did what, on which site, unread first in colour.
-/// Tapping opens the post, article, profile or chat it is about, inside the app.
+/// Notifications of both sites in one list: who did what, on which site, unread subtly highlighted.
+/// Supports swipe-to-mark-read and tapping to open the post, article, profile or chat in-app.
 struct NotificationsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
@@ -27,6 +27,17 @@ struct NotificationsScreen: View {
                         .contentShape(Rectangle())
                         .onTapGesture { open(notification) }
                         .accessibilityAddTraits(.isButton)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if !notification.isRead {
+                                Button {
+                                    Haptics.light()
+                                    store.markRead(notification)
+                                } label: {
+                                    Label(L10n.t("notifications.readAll"), systemImage: "checkmark.circle.fill")
+                                }
+                                .tint(Theme.accent)
+                            }
+                        }
                         .feedRow()
                 }
                 ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
@@ -52,8 +63,11 @@ struct NotificationsScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(L10n.t("notifications.readAll")) { Task { await store.markAllRead() } }
-                    .disabled(!items.contains { !$0.isRead })
+                Button(L10n.t("notifications.readAll")) {
+                    Haptics.light()
+                    Task { await store.markAllRead() }
+                }
+                .disabled(!items.contains { !$0.isRead })
             }
         }
         .task { await store.reload() }
@@ -63,19 +77,21 @@ struct NotificationsScreen: View {
     private func sourceStatus(_ site: Site, _ state: NotificationsStore.SourceState) -> some View {
         switch state {
         case .signedOut:
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 SourceBadge(site: site)
-                Text(L10n.f("notifications.signedOut", site.displayName)).font(.system(size: 13)).foregroundStyle(Theme.muted)
-                Spacer()
+                Text(L10n.f("notifications.signedOut", site.displayName))
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
+                Spacer(minLength: 8)
                 Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
-                    .font(.system(size: 13, weight: .semibold))
-                    .buttonStyle(.borderless)
+                    .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
             }
-            .padding(.horizontal, Theme.Metrics.rowPadding).padding(.vertical, 10)
+            .padding(.horizontal, Theme.Metrics.rowPadding)
+            .padding(.vertical, 8)
         case .failed(let message):
             SourceErrorBanner(site: site, message: message) { Task { await model.notificationList.reload(site) } }
         case .idle, .loading, .loaded:
-            EmptyView() // loading is shown once for the whole list
+            EmptyView()
         }
     }
 
@@ -93,13 +109,19 @@ private struct NotificationRow: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack(alignment: .bottomTrailing) {
                     if notification.actorUsername != nil {
-                        AvatarView(url: notification.actorAvatarURL, name: notification.actor ?? "?", size: 40)
+                        AvatarView(url: notification.actorAvatarURL, name: notification.actor ?? "?", size: 42)
                     } else {
-                        Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accent)
-                            .frame(width: 40, height: 40).background(Theme.surface, in: Circle())
+                        Image(systemName: icon)
+                            .font(Theme.Fonts.headline)
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 42, height: 42)
+                            .background(Theme.surface, in: Circle())
                     }
-                    Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.onAccent)
-                        .frame(width: 18, height: 18).background(tint, in: Circle())
+                    Image(systemName: icon)
+                        .font(Theme.Fonts.caption2Semibold)
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(tint, in: Circle())
                         .overlay(Circle().stroke(Theme.bg, lineWidth: 2))
                         .offset(x: 3, y: 3)
                 }
@@ -108,21 +130,31 @@ private struct NotificationRow: View {
                         openRoute(.profile(notification.site, username))
                     }
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         SourceBadge(site: notification.site)
                         if let date = notification.createdAt {
-                            Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                            Text(RelativeTime.short(date))
+                                .font(Theme.Fonts.footnote)
+                                .foregroundStyle(Theme.muted)
                         }
                         Spacer(minLength: 0)
                         if !notification.isRead {
-                            Circle().fill(Theme.accent).frame(width: 8, height: 8)
+                            Circle()
+                                .fill(Theme.accent)
+                                .frame(width: 8, height: 8)
                                 .accessibilityLabel(L10n.t("notifications.unread"))
                         }
                     }
-                    headline.font(.system(size: 15)).foregroundStyle(Theme.fg).fixedSize(horizontal: false, vertical: true)
+                    headline
+                        .font(Theme.Fonts.subheadline)
+                        .foregroundStyle(Theme.fg)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let text = notification.text?.split(whereSeparator: \.isWhitespace).joined(separator: " "), !text.isEmpty {
-                        Text(text).font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(3)
+                        Text(text)
+                            .font(Theme.Fonts.subheadline)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(3)
                     }
                 }
             }
@@ -133,7 +165,6 @@ private struct NotificationRow: View {
         }
     }
 
-    /// "**Aman** we ýene 2 adam · Täze halanma"
     private var headline: Text {
         let label = Text(L10n.t(notification.category.labelKey))
         guard let actor = notification.actor, !actor.isEmpty else { return label.fontWeight(.semibold) }
@@ -151,7 +182,7 @@ private struct NotificationRow: View {
         case .quote: return "quote.bubble.fill"
         case .message: return "envelope.fill"
         case .newPost: return "text.bubble.fill"
-        case .newArticle: return "doc.richtext.fill"
+        case .newArticle: return "book.pages.fill"
         case .poll: return "chart.bar.fill"
         case .announcement: return "megaphone.fill"
         case .payment: return "creditcard.fill"
@@ -161,14 +192,14 @@ private struct NotificationRow: View {
 
     private var tint: Color {
         switch notification.category {
-        case .like: return Theme.danger
+        case .like: return Theme.dangerFill
         case .follow: return Theme.ok
         default: return Theme.accent
         }
     }
 }
 
-/// Bell in the feed toolbars, with the number of unread notifications of both sites.
+/// Bell in the feed toolbars, with accessible high-contrast badge (`Theme.dangerFill` >= 5.45:1 with white).
 struct NotificationsBell: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
@@ -181,13 +212,15 @@ struct NotificationsBell: View {
                 openRoute(.notifications)
             }
         } label: {
-            Image(systemName: unread > 0 ? "bell.badge" : "bell")
+            Image(systemName: unread > 0 ? "bell.badge.fill" : "bell")
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
                         Text(unread > 99 ? "99+" : "\(unread)")
-                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(Theme.danger, in: Capsule())
+                            .font(Theme.Fonts.caption2Semibold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Theme.dangerFill, in: Capsule())
                             .offset(x: 10, y: -8)
                     }
                 }

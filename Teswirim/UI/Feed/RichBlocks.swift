@@ -33,9 +33,9 @@ struct ImageGrid: View {
         .overlay(alignment: .bottomTrailing) {
             if images.count > 4 {
                 Text("+\(images.count - 4)")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .font(Theme.Fonts.footnoteSemibold).foregroundStyle(.white)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.black.opacity(0.6), in: Capsule())
+                    .background(.black.opacity(0.65), in: Capsule())
                     .padding(8)
             }
         }
@@ -71,7 +71,7 @@ struct MediaTile: View {
             VideoThumbnail(url: media.url, points: points)
                 .overlay {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                        .font(.title3.weight(.bold)).foregroundStyle(.white)
                         .frame(width: 48, height: 48)
                         .background(.black.opacity(0.55), in: Circle())
                 }
@@ -124,10 +124,10 @@ struct RepostHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "arrow.2.squarepath").font(.system(size: 12, weight: .semibold))
+            Image(systemName: "arrow.2.squarepath").font(Theme.Fonts.captionSemibold)
             Text(L10n.f("post.repostedBy", author.displayName)).lineLimit(1)
         }
-        .font(.system(size: 13, weight: .medium))
+        .font(Theme.Fonts.footnote)
         .foregroundStyle(Theme.muted)
         .contentShape(Rectangle())
         .onTapGesture { openRoute(.profile(site, author.username)) }
@@ -143,28 +143,32 @@ struct QuoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                AvatarView(url: quote.author.avatarURL, name: quote.author.displayName, size: 20)
-                Text(quote.author.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
-                Text("@\(quote.author.username)").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                AvatarView(url: quote.author.avatarURL, name: quote.author.displayName, size: 22)
+                Text(quote.author.displayName).font(Theme.Fonts.footnoteSemibold).foregroundStyle(Theme.fg).lineLimit(1)
+                Text("@\(quote.author.username)").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                 if let date = quote.publishedAt {
-                    Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(RelativeTime.short(date)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
             }
             if let title = quote.title {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.fg).lineLimit(2)
+                Text(title)
+                    .font(quote.isArticle ? Theme.Fonts.articleTitle : Theme.Fonts.subheadlineSemibold)
+                    .foregroundStyle(Theme.fg)
+                    .lineLimit(2)
             }
             if !quote.text.isEmpty {
-                Text(quote.text).font(.system(size: 14)).foregroundStyle(Theme.body).lineLimit(6)
+                Text(quote.text).font(Theme.Fonts.subheadline).foregroundStyle(Theme.body).lineLimit(6)
             }
             if let first = quote.images.first {
                 MediaTile(media: first, points: 300)
                     .frame(maxWidth: .infinity).frame(height: 140)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
         .padding(12)
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+        .background(Theme.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.6), lineWidth: 0.75))
         .contentShape(Rectangle())
         .onTapGesture { openRoute(Route.open(quote.asFeedItem)) }
         .accessibilityAddTraits(.isButton)
@@ -192,37 +196,45 @@ struct PollView: View {
     var vote: ((String) -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(poll.options, id: \.id) { option in
                 let showResults = vote == nil && poll.resultsVisible && option.percent != nil
                 ZStack(alignment: .leading) {
                     GeometryReader { geo in
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: 10)
                             .fill(option.isWinner || poll.myChoice == option.id ? Theme.accent.opacity(0.22) : Theme.surface)
                             .frame(width: showResults ? geo.size.width * CGFloat((option.percent ?? 0) / 100) : geo.size.width)
                     }
                     HStack(spacing: 6) {
-                        Text(option.text).font(.system(size: 14, weight: option.isWinner ? .semibold : .regular))
-                            .foregroundStyle(Theme.fg).lineLimit(2)
+                        Text(option.text)
+                            .font(option.isWinner ? Theme.Fonts.subheadlineSemibold : Theme.Fonts.subheadline)
+                            .foregroundStyle(Theme.fg)
+                            .lineLimit(2)
                         if poll.myChoice == option.id {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.accent)
+                            Image(systemName: "checkmark.circle.fill").font(Theme.Fonts.footnote).foregroundStyle(Theme.accent)
                                 .accessibilityLabel(L10n.t("poll.yourVote"))
                         }
                         Spacer(minLength: 4)
                         if showResults, let percent = option.percent {
-                            Text("\(Int(percent.rounded()))%").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+                            Text("\(Int(percent.rounded()))%").font(Theme.Fonts.footnoteSemibold).foregroundStyle(Theme.muted)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                 }
-                .frame(height: 32)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(vote == nil ? Theme.border : Theme.accent, lineWidth: 1))
+                .frame(minHeight: Theme.Metrics.minTouch)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(vote == nil ? Theme.border.opacity(0.6) : Theme.accent, lineWidth: 1))
                 .contentShape(Rectangle())
-                .onTapGesture { vote?(option.id) }
+                .onTapGesture {
+                    if let vote {
+                        Haptics.selection()
+                        vote(option.id)
+                    }
+                }
                 .accessibilityAddTraits(vote == nil ? [] : .isButton)
             }
             Text(vote == nil ? footer : L10n.t("poll.tapToVote") + (footer.isEmpty ? "" : " · " + footer))
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
         }
         .accessibilityElement(children: vote == nil ? .combine : .contain)
     }
@@ -251,17 +263,18 @@ struct LinkCardView: View {
                 RemoteImage(url: image, points: 88).frame(width: 88, height: 72)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(link.domain ?? link.url.host ?? "").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                Text(link.title ?? link.url.absoluteString).font(.system(size: 14, weight: .semibold))
+                Text(link.domain ?? link.url.host ?? "").font(Theme.Fonts.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                Text(link.title ?? link.url.absoluteString).font(Theme.Fonts.subheadlineSemibold)
                     .foregroundStyle(Theme.fg).lineLimit(2)
             }
             .padding(.horizontal, 10)
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.trailing, 10)
+            Image(systemName: "chevron.right").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).padding(.trailing, 10)
         }
-        .frame(minHeight: 56)
+        .frame(minHeight: 60)
+        .background(Theme.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.6), lineWidth: 0.75))
         .contentShape(Rectangle())
         .onTapGesture { openURL(link.url) }
         .accessibilityAddTraits(.isLink)
@@ -275,18 +288,18 @@ struct MatchCardView: View {
     var body: some View {
         VStack(spacing: 6) {
             if let competition = match.competition {
-                Text(competition).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(competition).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
             }
             HStack(spacing: 10) {
                 team(match.home, match.homeLogo, alignment: .trailing)
                 VStack(spacing: 2) {
                     if let home = match.homeScore, let away = match.awayScore {
-                        Text("\(home) : \(away)").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.fg).monospacedDigit()
+                        Text("\(home) : \(away)").font(Theme.Fonts.headline).foregroundStyle(Theme.fg).monospacedDigit()
                     } else {
-                        Text("–").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.muted)
+                        Text("–").font(Theme.Fonts.headline).foregroundStyle(Theme.muted)
                     }
                     if let label = match.statusLabel {
-                        Text(label).font(.system(size: 12, weight: match.isLive ? .semibold : .regular))
+                        Text(label).font(match.isLive ? Theme.Fonts.captionSemibold : Theme.Fonts.caption)
                             .foregroundStyle(match.isLive ? Theme.danger : Theme.muted)
                     }
                 }
@@ -294,7 +307,7 @@ struct MatchCardView: View {
                 team(match.away, match.awayLogo, alignment: .leading)
             }
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
         .accessibilityElement(children: .combine)
@@ -303,7 +316,7 @@ struct MatchCardView: View {
     private func team(_ name: String, _ logo: URL?, alignment: HorizontalAlignment) -> some View {
         HStack(spacing: 6) {
             if alignment == .leading, let logo { RemoteImage(url: logo, points: 22, fill: false, placeholder: .clear).frame(width: 22, height: 22) }
-            Text(name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+            Text(name).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg).lineLimit(1)
             if alignment == .trailing, let logo { RemoteImage(url: logo, points: 22, fill: false, placeholder: .clear).frame(width: 22, height: 22) }
         }
         .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)

@@ -3,25 +3,50 @@ import PhotosUI
 
 struct ComposeScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var loginSite: Site?
+    @State private var showAccounts = false
+    @State private var pendingLogin: Site?
 
     var body: some View {
-        @Bindable var router = model.router(.yaz)
-        NavigationStack(path: $router.path) {
-            ComposeForm()
-                .navigationTitle(L10n.t("tab.yaz"))
+        NavigationStack {
+            ComposeForm(onSignIn: { loginSite = $0 })
+                .navigationTitle(L10n.t("compose.title"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .principal) { ScreenTitle(text: L10n.t("compose.title")) }
-                    ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.t("action.close")) { dismiss() }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showAccounts = true } label: { Image(systemName: "person.crop.circle") }
+                            .accessibilityLabel(L10n.t("accounts.title"))
+                    }
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
-        .routing(browse: { model.openBrowser($0) }) { route in router.path.append(route) }
+        .routing(browse: { model.openBrowser($0) }) { route in
+            model.showCompose = false
+            model.router(model.selectedTab).path.append(route)
+        }
+        .sheet(item: $loginSite) { site in
+            LoginView(site: site)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAccounts, onDismiss: {
+            if let site = pendingLogin {
+                pendingLogin = nil
+                loginSite = site
+            }
+        }) {
+            AccountsView(onSignIn: { pendingLogin = $0 })
+                .presentationDragIndicator(.visible)
+        }
     }
 }
 
 struct ComposeForm: View {
     @Environment(AppModel.self) private var model
+    let onSignIn: (Site) -> Void
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var notice: String?
     @FocusState private var editorFocused: Bool
@@ -34,9 +59,11 @@ struct ComposeForm: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // 1. Destination first
+                // 1. Destination site selector
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.t("compose.where")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Text(L10n.t("compose.where"))
+                        .font(Theme.Fonts.footnoteSemibold)
+                        .foregroundStyle(Theme.muted)
                     Picker(L10n.t("compose.where"), selection: $bindable.site) {
                         ForEach(Site.allCases) { Text($0.displayName).tag($0) }
                     }
@@ -44,20 +71,33 @@ struct ComposeForm: View {
                     .disabled(compose.isPublishing)
                 }
 
-                // 2. Account of the selected site
+                // 2. Active account for the selected site
                 accountRow(account: account, caps: caps)
 
-                // 3. What this site supports
-                capabilityNotes(caps)
-
-                // 4. Editor
-                if caps.publish.isAvailable {
+                // 3. Editor (or honest notice only if publishing is unavailable on this site)
+                switch caps.publish {
+                case .available:
                     editor(compose: compose, caps: caps, account: account)
+                case .unverified(let key), .unavailable(let key):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L10n.f("compose.unavailable.title", compose.site.displayName))
+                            .font(Theme.Fonts.subheadlineSemibold)
+                            .foregroundStyle(Theme.fg)
+                        Text(L10n.t(key))
+                            .font(Theme.Fonts.subheadline)
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
                 }
 
                 if let notice {
-                    Text(notice).font(.system(size: 14)).foregroundStyle(Theme.ok)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(notice)
+                        .font(Theme.Fonts.subheadline)
+                        .foregroundStyle(Theme.ok)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.okSoft, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
                 }
             }
@@ -77,20 +117,33 @@ struct ComposeForm: View {
             if let account {
                 AvatarView(url: account.avatarURL, name: account.name.isEmpty ? account.username : account.name, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.name.isEmpty ? account.username : account.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg)
-                    Text(L10n.f("compose.activeAccount", account.username, site.displayName)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    HStack(spacing: 6) {
+                        Text(account.name.isEmpty ? account.username : account.name)
+                            .font(Theme.Fonts.subheadlineSemibold)
+                            .foregroundStyle(Theme.fg)
+                        SourceBadge(site: site)
+                    }
+                    Text("@\(account.username)")
+                        .font(Theme.Fonts.footnote)
+                        .foregroundStyle(Theme.muted)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             } else {
-                Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 28)).foregroundStyle(Theme.muted)
+                Image(systemName: "person.crop.circle.badge.questionmark")
+                    .font(.title2)
+                    .foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.f("compose.signedOut", site.displayName)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg)
-                    Text(L10n.t("compose.draftKept")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(L10n.f("compose.signedOut", site.displayName))
+                        .font(Theme.Fonts.subheadlineSemibold)
+                        .foregroundStyle(Theme.fg)
+                    Text(L10n.t("compose.draftKept"))
+                        .font(Theme.Fonts.footnote)
+                        .foregroundStyle(Theme.muted)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if caps.login.isAvailable {
-                    Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
-                        .buttonStyle(PillButtonStyle(kind: .primary))
+                    Button(L10n.f("login.button.site", site.displayName)) { onSignIn(site) }
+                        .buttonStyle(PillButtonStyle(kind: .accent, compact: true))
                 }
             }
         }
@@ -99,64 +152,49 @@ struct ComposeForm: View {
     }
 
     @ViewBuilder
-    private func capabilityNotes(_ caps: SiteCapabilities) -> some View {
-        let site = model.compose.site
-        switch caps.publish {
-        case .available:
-            VStack(alignment: .leading, spacing: 4) {
-                Label(caps.textLimit.map { L10n.f("compose.limit", $0) } ?? L10n.t("compose.limit.server"), systemImage: "textformat.size")
-                if caps.photos.isAvailable {
-                    Label(L10n.f("compose.photos", caps.maxImages), systemImage: "photo.on.rectangle")
-                } else {
-                    Label(L10n.t("compose.photos.none"), systemImage: "photo.badge.exclamationmark")
-                }
-                Label(L10n.t("compose.fields"), systemImage: "list.bullet.rectangle")
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.muted)
-        case .unverified(let key), .unavailable(let key):
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.f("compose.unavailable.title", site.displayName)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg)
-                Text(L10n.t(key)).font(.system(size: 14)).foregroundStyle(Theme.muted)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
-        }
-    }
-
-    @ViewBuilder
     private func editor(compose: ComposeModel, caps: SiteCapabilities, account: Account?) -> some View {
         let site = compose.site
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ZStack(alignment: .topLeading) {
                 if compose.draft.text.isEmpty {
-                    Text(L10n.t("compose.placeholder")).font(.system(size: 17)).foregroundStyle(Theme.muted)
-                        .padding(.top, 8).padding(.leading, 5)
+                    Text(L10n.t("compose.placeholder"))
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
                 }
                 TextEditor(text: Binding(get: { compose.draft.text }, set: { compose.updateText($0) }))
-                    .font(.system(size: 17))
+                    .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.body)
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 160)
+                    .frame(minHeight: 168)
                     .focused($editorFocused)
                     .disabled(compose.isPublishing)
             }
-            .padding(8)
-            .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+            .padding(10)
+            .background(Theme.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.7), lineWidth: 1))
 
             if !compose.draft.photos.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         ForEach(Array(compose.draft.photos.enumerated()), id: \.offset) { index, data in
                             ZStack(alignment: .topTrailing) {
                                 if let image = UIImage(data: data) {
-                                    Image(uiImage: image).resizable().scaledToFill().frame(width: 84, height: 84).clipped()
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 88, height: 88)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
                                 Button { compose.removePhoto(at: index) } label: {
-                                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, .black.opacity(0.6))
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.title3)
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.65))
+                                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .topTrailing)
+                                        .contentShape(Rectangle())
                                 }
                                 .padding(4)
                                 .accessibilityLabel(L10n.t("compose.removePhoto"))
@@ -171,33 +209,46 @@ struct ComposeForm: View {
                 if caps.photos.isAvailable {
                     PhotosPicker(selection: $pickerItems, maxSelectionCount: max(1, caps.maxImages - compose.draft.photos.count),
                                  matching: .images) {
-                        Image(systemName: "photo").font(.system(size: 20))
+                        HStack(spacing: 6) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.title3)
+                            if !compose.draft.photos.isEmpty {
+                                Text("\(compose.draft.photos.count)/\(caps.maxImages)")
+                                    .font(Theme.Fonts.monoFootnote)
+                            }
+                        }
+                        .foregroundStyle(Theme.accent)
+                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                        .contentShape(Rectangle())
                     }
                     .disabled(compose.draft.photos.count >= caps.maxImages || compose.isPublishing)
                     .accessibilityLabel(L10n.t("compose.addPhoto"))
                 }
                 Spacer()
                 if let limit = caps.textLimit {
-                    Text("\(compose.textCount)/\(limit)").font(.system(size: 13, design: .monospaced))
+                    Text("\(compose.textCount)/\(limit)")
+                        .font(Theme.Fonts.monoFootnote)
                         .foregroundStyle(compose.overLimit ? Theme.danger : Theme.muted)
                 } else {
-                    Text("\(compose.textCount)").font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.muted)
+                    Text("\(compose.textCount)")
+                        .font(Theme.Fonts.monoFootnote)
+                        .foregroundStyle(Theme.muted)
                 }
             }
 
             phaseView(compose)
 
-            // Destination is restated on the button itself.
+            // Destination is restated clearly on the primary action button.
             Button {
                 Task { await publish() }
             } label: {
-                HStack {
-                    if compose.isPublishing { ProgressView().tint(Theme.inverseFg) }
+                HStack(spacing: 8) {
+                    if compose.isPublishing { ProgressView().tint(Theme.onAccent) }
                     Text(compose.isPublishing ? L10n.f("compose.publishing", site.displayName) : L10n.f("compose.publish", site.displayName))
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(PillButtonStyle(kind: .primary))
+            .buttonStyle(PillButtonStyle(kind: .accent))
             .disabled(!compose.canPublish || account == nil)
             .opacity(!compose.canPublish || account == nil ? 0.45 : 1)
         }
@@ -208,13 +259,15 @@ struct ComposeForm: View {
         switch compose.phase {
         case .failed(let message):
             Label(L10n.f("compose.failed", message), systemImage: "exclamationmark.circle")
-                .font(.system(size: 14)).foregroundStyle(Theme.danger)
+                .font(Theme.Fonts.subheadline)
+                .foregroundStyle(Theme.danger)
         case .uncertain(let retrySafe):
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.t(retrySafe ? "compose.uncertain.safe" : "compose.uncertain.unsafe"))
-                    .font(.system(size: 14)).foregroundStyle(Theme.warn)
+                    .font(Theme.Fonts.subheadline)
+                    .foregroundStyle(Theme.warn)
                 Button(L10n.t("compose.uncertain.ok")) { compose.acknowledgeUncertain() }
-                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                    .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
             }
             .padding(12)
             .background(Theme.warnSoft, in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
@@ -229,12 +282,14 @@ struct ComposeForm: View {
         let site = model.compose.site
         switch await model.compose.publish() {
         case .published(let item?):
+            Haptics.success()
             model.showPublished(item)
         case .published(nil):
+            Haptics.success()
             notice = L10n.f("compose.done", site.displayName)
             Task { await model.pikirler.refresh() }
         case .needsSignIn:
-            model.loginSite = site
+            onSignIn(site)
         case .notPublished:
             break
         }

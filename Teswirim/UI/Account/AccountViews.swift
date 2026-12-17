@@ -22,9 +22,11 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         SourceBadge(site: site)
-                        Text(L10n.f("login.only", site.displayName)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        Text(L10n.f("login.only", site.displayName))
+                            .font(Theme.Fonts.subheadline)
+                            .foregroundStyle(Theme.muted)
                     }
                 }
                 switch caps.login {
@@ -40,25 +42,38 @@ struct LoginView: View {
                         Text(L10n.t("login.footer"))
                     }
                     if let error {
-                        Section { Text(error).foregroundStyle(Theme.danger) }
+                        Section {
+                            Text(error)
+                                .font(Theme.Fonts.subheadline)
+                                .foregroundStyle(Theme.danger)
+                        }
                     }
                     Section {
                         Button {
                             Task { await signIn() }
                         } label: {
-                            HStack {
+                            HStack(spacing: 8) {
                                 if busy { ProgressView() }
-                                Text(L10n.f("login.button.site", site.displayName)).frame(maxWidth: .infinity)
+                                Text(L10n.f("login.button.site", site.displayName))
+                                    .font(Theme.Fonts.headline)
+                                    .frame(maxWidth: .infinity)
                             }
+                            .frame(minHeight: 28)
                         }
                         .disabled(busy || identifier.isEmpty || password.isEmpty)
                     }
                 case .unverified(let key), .unavailable(let key):
-                    Section { Text(L10n.t(key)).foregroundStyle(Theme.muted) }
+                    Section {
+                        Text(L10n.t(key))
+                            .font(Theme.Fonts.subheadline)
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
                 Section(L10n.t("login.google")) {
                     if let googleNote {
-                        Text(googleNote).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                        Text(googleNote)
+                            .font(Theme.Fonts.footnote)
+                            .foregroundStyle(Theme.muted)
                     }
                     Link(L10n.f("login.openSite", site.displayName), destination: site.webBase)
                 }
@@ -77,6 +92,7 @@ struct LoginView: View {
         do {
             try await model.signIn(site, identifier: identifier.trimmingCharacters(in: .whitespaces), password: password)
             password = ""
+            Haptics.success()
             dismiss()
         } catch {
             self.error = APIError.from(error).userMessage
@@ -87,34 +103,49 @@ struct LoginView: View {
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var onSignIn: ((Site) -> Void)? = nil
 
     var body: some View {
         NavigationStack {
             List {
                 ForEach(Site.allCases) { site in
-                    Section(site.displayName) {
+                    Section {
                         if let account = model.account(site) {
                             HStack(spacing: 12) {
-                                AvatarView(url: account.avatarURL, name: account.username, size: 36)
-                                VStack(alignment: .leading) {
-                                    Text(account.name.isEmpty ? account.username : account.name).font(.system(size: 15, weight: .semibold))
+                                AvatarView(url: account.avatarURL, name: account.username, size: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(account.name.isEmpty ? account.username : account.name)
+                                        .font(Theme.Fonts.headline)
+                                        .foregroundStyle(Theme.fg)
                                     HStack(spacing: 6) {
-                                        Text("@\(account.username)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                                        Text("@\(account.username)")
+                                            .font(Theme.Fonts.footnote)
+                                            .foregroundStyle(Theme.muted)
                                         if account.canModerateTeswirler, let role = account.role {
                                             Text(L10n.t(role == .admin ? "mod.role.admin" : "mod.role.moderator"))
-                                                .font(.system(size: 11, weight: .semibold))
+                                                .font(Theme.Fonts.caption2Semibold)
                                                 .foregroundStyle(Theme.accent)
-                                                .padding(.horizontal, 6)
+                                                .padding(.horizontal, 7)
                                                 .padding(.vertical, 2)
                                                 .background(Theme.accentSoft, in: Capsule())
                                         }
                                     }
                                 }
                             }
-                            Button(L10n.t("accounts.signOut"), role: .destructive) { Task { await model.signOut(site) } }
+                            .padding(.vertical, 4)
+                            Button(L10n.t("accounts.signOut"), role: .destructive) {
+                                Task { await model.signOut(site) }
+                            }
                         } else {
-                            Text(L10n.t("accounts.signedOut")).foregroundStyle(Theme.muted)
+                            Text(L10n.t("accounts.signedOut"))
+                                .font(Theme.Fonts.subheadline)
+                                .foregroundStyle(Theme.muted)
                             Button(L10n.f("login.button.site", site.displayName)) {
+                                if let onSignIn {
+                                    onSignIn(site)
+                                    dismiss()
+                                    return
+                                }
                                 dismiss()
                                 Task {
                                     try? await Task.sleep(nanoseconds: 350_000_000)
@@ -122,7 +153,13 @@ struct AccountsView: View {
                                 }
                             }
                         }
-                        CapabilitySummary(caps: model.clients[site]!.capabilities)
+                    } header: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Theme.sourceTint(site))
+                                .frame(width: 6, height: 6)
+                            Text(site.displayName)
+                        }
                     }
                 }
                 NotificationsSection()
@@ -132,32 +169,6 @@ struct AccountsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(L10n.t("action.close")) { dismiss() } }
             }
-        }
-    }
-}
-
-struct CapabilitySummary: View {
-    let caps: SiteCapabilities
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            row("caps.row.read", .available)
-            row("caps.row.login", caps.login)
-            row("caps.row.publish", caps.publish)
-            row("caps.row.photos", caps.photos)
-            row("caps.row.chats", caps.chats)
-        }
-        .font(.system(size: 13))
-    }
-
-    private func row(_ key: String, _ status: CapabilityStatus) -> some View {
-        HStack(spacing: 6) {
-            switch status {
-            case .available: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
-            case .unverified: Image(systemName: "questionmark.circle.fill").foregroundStyle(Theme.warn)
-            case .unavailable: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
-            }
-            Text(L10n.t(key)).foregroundStyle(Theme.fg)
         }
     }
 }
@@ -182,20 +193,27 @@ struct NotificationsSection: View {
             }
             .disabled(busy)
             if service.authorization == .denied {
-                Text(L10n.t("notif.denied")).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                Text(L10n.t("notif.denied"))
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.danger)
                 Button(L10n.t("notif.openSettings")) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             }
             if service.enabled, model.account(.makalam) == nil, model.account(.teswirler) == nil {
-                Text(L10n.t("notif.signedOut")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(L10n.t("notif.signedOut"))
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
             }
             if service.enabled, let last = service.lastCheck {
                 Text(L10n.f("notif.lastCheck", last.formatted(date: .omitted, time: .shortened)))
-                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
             }
             if let error = service.lastError {
-                Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger)
+                Text(error)
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.danger)
             }
         } header: {
             Text(L10n.t("notif.section"))

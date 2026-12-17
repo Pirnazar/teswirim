@@ -14,7 +14,8 @@ func main() async {
     }
     func fmt(_ d: Date?) -> String { d.map { ISO8601DateFormatter().string(from: $0) } ?? "-" }
 
-    let clients = ClientFactory.make(store: MemorySecretStore())
+    let restEnabled = CommandLine.arguments.contains("--makalam-rest")
+    let clients = ClientFactory.make(store: MemorySecretStore(), makalamRESTEnabled: restEnabled)
     let teswirler = clients[.teswirler]!
     let makalam = clients[.makalam]!
 
