@@ -18,8 +18,10 @@ struct VoiceNoteView: View {
         HStack(spacing: 10) {
             Button(action: toggle) {
                 Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 30))
+                    .font(.title)
                     .foregroundStyle(tint)
+                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(L10n.t(playing ? "chat.voice.pause" : "chat.voice.play"))
@@ -31,7 +33,7 @@ struct VoiceNoteView: View {
                     }
                 }
                 .frame(height: 4)
-                Text(length).font(.system(size: 11)).monospacedDigit().foregroundStyle(tint.opacity(0.8))
+                Text(length).font(Theme.Fonts.caption2).monospacedDigit().foregroundStyle(tint.opacity(0.8))
             }
             .frame(width: 140)
         }
@@ -113,7 +115,7 @@ struct NewChatSheet: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                        if let error { Text(error).font(.system(size: 13)).foregroundStyle(Theme.danger) }
+                        if let error { Text(error).font(Theme.Fonts.footnote).foregroundStyle(Theme.danger) }
                     }
                     .padding(Theme.Metrics.rowPadding)
                     List {

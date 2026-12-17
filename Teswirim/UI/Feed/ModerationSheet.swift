@@ -91,9 +91,9 @@ struct CardModerationMenuButton: View {
                 PostMenuItems(item: item)
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(Theme.Fonts.subheadlineSemibold)
                     .foregroundStyle(Theme.muted)
-                    .frame(minWidth: 30, minHeight: 24)
+                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -115,7 +115,7 @@ struct ModerationStatusBadges: View {
             HStack(spacing: 6) {
                 if hidden {
                     Label(L10n.t("mod.badge.hidden"), systemImage: "eye.slash")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(Theme.Fonts.caption2Semibold)
                         .foregroundStyle(Theme.warn)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -123,7 +123,7 @@ struct ModerationStatusBadges: View {
                 }
                 if recommended {
                     Label(L10n.t("mod.badge.recommended"), systemImage: "star.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(Theme.Fonts.caption2Semibold)
                         .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -177,7 +177,7 @@ struct ModerationFormSheet: View {
                 if let submitError {
                     Section {
                         Text(submitError)
-                            .font(.system(size: 14))
+                            .font(Theme.Fonts.subheadline)
                             .foregroundStyle(Theme.danger)
                     }
                 }
@@ -221,7 +221,7 @@ struct ModerationFormSheet: View {
             HStack(spacing: 6) {
                 SourceBadge(site: .teswirler)
                 Text(targetKindLabel)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(Theme.Fonts.footnoteSemibold)
                     .foregroundStyle(Theme.muted)
             }
 
@@ -229,17 +229,17 @@ struct ModerationFormSheet: View {
             case .hideContent(let item), .restoreContent(let item), .deleteContent(let item):
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(item.author.displayName) (@\(item.author.username))")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(Theme.Fonts.subheadlineSemibold)
                         .foregroundStyle(Theme.fg)
                     if let title = item.title, !title.isEmpty {
                         Text(title)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(Theme.Fonts.headline)
                             .foregroundStyle(Theme.fg)
                             .lineLimit(2)
                     }
                     if !item.text.isEmpty {
                         Text(item.text)
-                            .font(.system(size: 14))
+                            .font(Theme.Fonts.subheadline)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(3)
                     }
@@ -247,29 +247,29 @@ struct ModerationFormSheet: View {
             case .deleteComment(let comment, let post):
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(comment.author.displayName) (@\(comment.author.username))")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(Theme.Fonts.subheadlineSemibold)
                         .foregroundStyle(Theme.fg)
                     if !comment.text.isEmpty {
                         Text(comment.text)
-                            .font(.system(size: 14))
+                            .font(Theme.Fonts.subheadline)
                             .foregroundStyle(Theme.muted)
                             .lineLimit(3)
                     }
                     Text(L10n.t(post.kind == .article ? "mod.comment.onArticle" : "mod.comment.onPikir"))
-                        .font(.system(size: 12))
+                        .font(Theme.Fonts.caption)
                         .foregroundStyle(Theme.muted)
                 }
             case .blockUser(let user), .unblockUser(let user):
                 VStack(alignment: .leading, spacing: 4) {
                     Text(user.displayName)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(Theme.Fonts.headline)
                         .foregroundStyle(Theme.fg)
                     Text("@\(user.username)")
-                        .font(.system(size: 14))
+                        .font(Theme.Fonts.subheadline)
                         .foregroundStyle(Theme.muted)
                     Text(L10n.f(user.blocked ? "mod.user.unblockScope" : "mod.user.blockScope",
                                 user.displayName, user.username))
-                        .font(.system(size: 13))
+                        .font(Theme.Fonts.footnote)
                         .foregroundStyle(user.blocked ? Theme.muted : Theme.danger)
                         .padding(.top, 2)
                 }
@@ -277,11 +277,11 @@ struct ModerationFormSheet: View {
 
             if case .deleteComment = target {
                 Label(L10n.t("mod.comment.deleteWarning"), systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13))
+                    .font(Theme.Fonts.footnote)
                     .foregroundStyle(Theme.danger)
             } else if target.isIrreversible {
                 Label(L10n.t("mod.content.deleteWarning"), systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13))
+                    .font(Theme.Fonts.footnote)
                     .foregroundStyle(Theme.danger)
             }
         }
@@ -294,7 +294,7 @@ struct ModerationFormSheet: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(L10n.t("mod.form.loadingRules"))
-                        .font(.system(size: 14))
+                        .font(Theme.Fonts.subheadline)
                         .foregroundStyle(Theme.muted)
                 }
             } else {
@@ -309,13 +309,13 @@ struct ModerationFormSheet: View {
                 if let rulesError = moderation.rulesError, moderation.rules.isEmpty {
                     HStack {
                         Text(rulesError)
-                            .font(.system(size: 13))
+                            .font(Theme.Fonts.footnote)
                             .foregroundStyle(Theme.danger)
                         Spacer()
                         Button(L10n.t("action.retry")) {
                             Task { await moderation.loadRules(force: true) }
                         }
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(Theme.Fonts.footnoteSemibold)
                         .disabled(submitting)
                     }
                 }

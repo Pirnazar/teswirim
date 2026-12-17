@@ -3,7 +3,7 @@ import UIKit
 import Observation
 
 enum AppTab: String, Hashable, CaseIterable {
-    case pikirler, makalalar, yaz, hatlar
+    case pikirler, makalalar, hatlar, gozleg
 }
 
 /// Navigation destinations. Every value carries its site, so a detail always loads from its own source.
@@ -55,6 +55,7 @@ final class AppModel {
     /// Site whose login sheet is shown.
     var loginSite: Site?
     var showAccounts = false
+    var showCompose = false
     /// Full-screen photo / video viewer.
     var viewer: MediaViewerItem?
     /// In-app browser for web links that are not posts, articles or profiles of the two sites.
@@ -66,7 +67,8 @@ final class AppModel {
     }
 
     init() {
-        let clients = ClientFactory.make(store: KeychainStore())
+        let restEnabled = Bundle.main.object(forInfoDictionaryKey: "MakalamRESTEnabled") as? String == "YES"
+        let clients = ClientFactory.make(store: KeychainStore(), makalamRESTEnabled: restEnabled)
         self.clients = clients
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let snapshots = FeedSnapshotStore(directory: support.appendingPathComponent("Feeds", isDirectory: true))
@@ -226,6 +228,7 @@ final class AppModel {
     /// Navigates to a resolved notification destination on `@MainActor` without waiting for feeds to load.
     func open(_ destination: NotificationDestination) {
         showAccounts = false
+        showCompose = false
         viewer = nil
         if case .browser = destination {
             // keep browser presentation below
@@ -300,9 +303,11 @@ final class AppModel {
         }
     }
 
-    /// Opens a just-published post in the compose tab and adds it to the Pikirler feed.
+    /// Dismisses the compose sheet, inserts the post into Pikirler, and opens it.
     func showPublished(_ item: FeedItem) {
+        showCompose = false
         pikirler.controller.insert(item)
-        router(.yaz).path = [.post(item)]
+        selectedTab = .pikirler
+        router(.pikirler).path = [.post(item)]
     }
 }

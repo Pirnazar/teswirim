@@ -57,24 +57,30 @@ struct RootView: View {
         @Bindable var model = model
         TabView(selection: $model.selectedTab) {
             FeedScreen(store: model.pikirler, tab: .pikirler)
-                .tabItem { Label(L10n.t("tab.pikirler"), systemImage: "text.bubble") }
+                .tabItem { Label(L10n.t("tab.pikirler"), systemImage: "bubble.left.and.text.bubble.right.fill") }
                 .tag(AppTab.pikirler)
             FeedScreen(store: model.makalalar, tab: .makalalar)
-                .tabItem { Label(L10n.t("tab.makalalar"), systemImage: "doc.richtext") }
+                .tabItem { Label(L10n.t("tab.makalalar"), systemImage: "book.pages.fill") }
                 .tag(AppTab.makalalar)
-            ComposeScreen()
-                .tabItem { Label(L10n.t("tab.yaz"), systemImage: "square.and.pencil") }
-                .tag(AppTab.yaz)
             ChatsScreen()
-                .tabItem { Label(L10n.t("tab.hatlar"), systemImage: "envelope") }
+                .tabItem { Label(L10n.t("tab.hatlar"), systemImage: "envelope.fill") }
                 .badge(model.chats.unreadTotal)
                 .tag(AppTab.hatlar)
+            SearchTabScreen()
+                .tabItem { Label(L10n.t("search.title"), systemImage: "magnifyingglass") }
+                .tag(AppTab.gozleg)
+        }
+        .sheet(isPresented: $model.showCompose) {
+            ComposeScreen()
+                .presentationDragIndicator(.visible)
         }
         .sheet(item: $model.loginSite) { site in
             LoginView(site: site)
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $model.showAccounts) {
             AccountsView()
+                .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $model.viewer) { item in
             MediaViewer(media: item.media, start: item.index)
@@ -100,11 +106,31 @@ struct AccountsToolbarButton: View {
     }
 }
 
-/// Lowercase wordmark-style title used in navigation bars (as on makalam.com).
-struct ScreenTitle: View {
-    let text: String
+/// Toolbar button that opens the compose sheet; shows a subtle indicator when a draft is saved.
+struct ComposeToolbarButton: View {
+    @Environment(AppModel.self) private var model
+
+    private var hasDraft: Bool {
+        !model.compose.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !model.compose.draft.photos.isEmpty
+    }
+
     var body: some View {
-        Text(text).font(.system(size: 20, weight: .bold)).tracking(-0.4).foregroundStyle(Theme.fg)
+        Button {
+            Haptics.light()
+            model.showCompose = true
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .overlay(alignment: .topTrailing) {
+                    if hasDraft {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 4, y: -3)
+                    }
+                }
+        }
+        .accessibilityLabel(L10n.t("tab.yaz"))
     }
 }
 
@@ -123,7 +149,10 @@ private struct PostActionDialogs: ViewModifier {
                 }
                 Button(L10n.t("action.cancel"), role: .cancel) { actions.confirmDelete = nil }
             }
-            .sheet(item: $actions.editing) { item in EditPostSheet(item: item) }
+            .sheet(item: $actions.editing) { item in
+                EditPostSheet(item: item)
+                    .presentationDragIndicator(.visible)
+            }
             .alert(L10n.t("chat.actionFailed"), isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
                 Button("OK", role: .cancel) { actions.error = nil }
             } message: {

@@ -38,10 +38,10 @@ struct PostDetailView: View {
                         AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(shown.author.displayName).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.fg)
+                                Text(shown.author.displayName).font(Theme.Fonts.headline).foregroundStyle(Theme.fg)
                                 SourceBadge(site: shown.key.site)
                             }
-                            Text("@\(shown.author.username)").font(.system(size: 14)).foregroundStyle(Theme.muted)
+                            Text("@\(shown.author.username)").font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
                         }
                         Spacer(minLength: 0)
                     }
@@ -50,10 +50,17 @@ struct PostDetailView: View {
                     .accessibilityAddTraits(.isButton)
                     ModerationStatusBadges(item: shown)
                     if !shown.text.isEmpty {
-                        RichText(shown.text, site: shown.key.site).font(.system(size: 17)).foregroundStyle(Theme.body).textSelection(.enabled)
+                        RichText(shown.text, site: shown.key.site)
+                            .font(Theme.Fonts.body)
+                            .lineSpacing(4)
+                            .foregroundStyle(Theme.body)
+                            .textSelection(.enabled)
                     }
                     PostAttachments(item: shown)
-                    Text(RelativeTime.full(shown.publishedAt)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(RelativeTime.full(shown.publishedAt))
+                        .font(Theme.Fonts.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, 2)
                     CountersRow(item: shown)
                 }
                 .padding(Theme.Metrics.rowPadding)
@@ -166,9 +173,9 @@ struct CommentsSection: View {
         VStack(alignment: .leading, spacing: 0) {
             if let error {
                 HStack {
-                    Text(error).font(.system(size: 14)).foregroundStyle(Theme.danger)
+                    Text(error).font(Theme.Fonts.subheadline).foregroundStyle(Theme.danger)
                     Spacer()
-                    Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary))
+                    Button(L10n.t("action.retry"), action: retry).buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                 }
                 .padding(Theme.Metrics.rowPadding)
             }
@@ -187,7 +194,7 @@ struct CommentsSection: View {
                     .buttonStyle(PillButtonStyle(kind: .secondary))
                     .frame(maxWidth: .infinity).padding(16)
             } else if visibleComments.isEmpty && error == nil {
-                Text(L10n.t(emptyKey)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                Text(L10n.t(emptyKey)).font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(24)
             }
         }
@@ -236,18 +243,21 @@ struct CommentThread: View {
                         ProgressView().controlSize(.small)
                     } else if let error {
                         Button(error) { Task { await load(more: expanded) } }
-                            .font(.system(size: 13)).foregroundStyle(Theme.danger)
+                            .font(Theme.Fonts.footnote).foregroundStyle(Theme.danger)
+                            .frame(minHeight: Theme.Metrics.minTouch)
                     } else if !expanded && total > 0 {
                         Button(L10n.f("comments.showReplies", total)) { Task { await load(more: false) } }
+                            .frame(minHeight: Theme.Metrics.minTouch)
                     } else if expanded && cursor != nil {
                         Button(L10n.t("comments.moreReplies")) { Task { await load(more: true) } }
+                            .frame(minHeight: Theme.Metrics.minTouch)
                     }
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .font(Theme.Fonts.footnoteSemibold)
                 .foregroundStyle(Theme.accent)
                 .buttonStyle(.borderless)
                 .padding(.leading, indent + Theme.Metrics.rowPadding + 44)
-                .padding(.bottom, (loading || error != nil || (!expanded && total > 0) || (expanded && cursor != nil)) ? 8 : 0)
+                .padding(.bottom, (loading || error != nil || (!expanded && total > 0) || (expanded && cursor != nil)) ? 4 : 0)
             }
         }
     }
@@ -287,10 +297,10 @@ struct CommentRow: View {
                 .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(comment.author.displayName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+                    Text(comment.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
                         .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
                     if let date = comment.createdAt {
-                        Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text(RelativeTime.short(date)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                     }
                     Spacer(minLength: 0)
                     if let post, canModerate {
@@ -298,9 +308,9 @@ struct CommentRow: View {
                             ModerationCommentMenuSection(comment: comment, post: post)
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(Theme.Fonts.footnoteSemibold)
                                 .foregroundStyle(Theme.muted)
-                                .frame(minWidth: 28, minHeight: 22)
+                                .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .trailing)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
@@ -308,24 +318,29 @@ struct CommentRow: View {
                     }
                 }
                 if let to = comment.replyToUsername {
-                    Text(L10n.f("comment.replyTo", to)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text(L10n.f("comment.replyTo", to)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                 }
                 if !comment.text.isEmpty {
-                    RichText(comment.text, site: comment.key.site).font(.system(size: 15)).foregroundStyle(Theme.body)
+                    RichText(comment.text, site: comment.key.site)
+                        .font(Theme.Fonts.body)
+                        .lineSpacing(2)
+                        .foregroundStyle(Theme.body)
                 }
                 if !comment.images.isEmpty { ImageGrid(images: comment.images) }
-                HStack(spacing: 18) {
+                HStack(spacing: 14) {
                     if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
                     if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
                     if let onReply {
                         Button(L10n.t("reply.action"), action: onReply)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(Theme.Fonts.footnoteSemibold)
                             .foregroundStyle(Theme.accent)
+                            .frame(minHeight: Theme.Metrics.minTouch)
+                            .contentShape(Rectangle())
                             .buttonStyle(.borderless)
                     }
                 }
                 .labelStyle(CompactLabelStyle())
-                .font(.system(size: 12))
+                .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.muted)
             }
         }
@@ -392,16 +407,18 @@ struct ArticleReaderView: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     if let title = shown.title {
-                        Text(title).font(.system(size: 28, weight: .bold)).tracking(-0.6).foregroundStyle(Theme.fg)
+                        Text(title)
+                            .font(Theme.Fonts.articleHeroTitle)
+                            .foregroundStyle(Theme.fg)
                     }
                     HStack(spacing: 10) {
-                        AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 40)
+                        AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 42)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(shown.author.displayName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg)
+                                Text(shown.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
                                 SourceBadge(site: shown.key.site)
                             }
-                            Text(metaLine(shown)).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                            Text(metaLine(shown)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                         }
                         Spacer(minLength: 0)
                     }
@@ -440,8 +457,8 @@ struct ArticleReaderView: View {
                 if detail != nil {
                     Hairline()
                     Text(L10n.t("article.comments"))
-                        .font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.fg)
-                        .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 16).padding(.bottom, 4)
+                        .font(Theme.Fonts.headline).foregroundStyle(Theme.fg)
+                        .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 18).padding(.bottom, 4)
                     CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
                                     hasMore: commentsCursor != nil, emptyKey: "article.noComments",
                                     post: detail?.item, added: addedReplies,
@@ -574,34 +591,35 @@ struct ArticleBody: View {
         switch block {
         case .heading(let level, let runs):
             Text(Self.attributed(runs))
-                .font(.system(size: level <= 2 ? 24 : (level == 3 ? 20 : 18), weight: .bold))
+                .font(Theme.Fonts.readerHeading(level))
                 .foregroundStyle(Theme.fg)
-                .padding(.top, 6)
+                .padding(.top, 8)
         case .paragraph(let runs):
-            Text(Self.attributed(runs)).font(Theme.readerBody).lineSpacing(6).foregroundStyle(Theme.body)
+            Text(Self.attributed(runs)).font(Theme.Fonts.readerBody).lineSpacing(6).foregroundStyle(Theme.body)
         case .image(let url, let caption):
             VStack(alignment: .leading, spacing: 6) {
                 InlineRemoteImage(url: url, points: 430)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                if let caption { Text(caption).font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                if let caption { Text(caption).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted) }
             }
         case .listItem(let marker, let depth, let runs):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(marker).font(Theme.readerBody).foregroundStyle(Theme.muted)
-                Text(Self.attributed(runs)).font(Theme.readerBody).lineSpacing(5).foregroundStyle(Theme.body)
+                Text(marker).font(Theme.Fonts.readerBody).foregroundStyle(Theme.muted)
+                Text(Self.attributed(runs)).font(Theme.Fonts.readerBody).lineSpacing(5).foregroundStyle(Theme.body)
             }
             .padding(.leading, CGFloat(depth) * 18)
         case .quote(let runs):
             HStack(spacing: 12) {
-                Rectangle().fill(Theme.border).frame(width: 3)
-                Text(Self.attributed(runs)).font(Theme.readerBody.italic()).foregroundStyle(Theme.muted)
+                Capsule().fill(Theme.accent.opacity(0.55)).frame(width: 3)
+                Text(Self.attributed(runs)).font(Theme.Fonts.readerBody.italic()).lineSpacing(5).foregroundStyle(Theme.muted)
             }
+            .padding(.vertical, 4)
         case .code(let text):
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).font(.system(size: 14, design: .monospaced)).foregroundStyle(Theme.fg).padding(12)
+                Text(text).font(Theme.Fonts.monoFootnote).foregroundStyle(Theme.fg).padding(12)
             }
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
         case .rule:
             Hairline()
         }
@@ -611,8 +629,8 @@ struct ArticleBody: View {
         var out = AttributedString()
         for run in runs {
             var part = AttributedString(run.text)
-            var font = Font.system(size: 18)
-            if run.code { font = .system(size: 16, design: .monospaced) }
+            var font = Theme.Fonts.readerBody
+            if run.code { font = Theme.Fonts.monoFootnote }
             if run.bold { font = font.bold() }
             if run.italic { font = font.italic() }
             if run.bold || run.italic || run.code { part.font = font }
@@ -643,9 +661,9 @@ struct LinkStubState: View {
         VStack(spacing: 12) {
             if let error {
                 Image(systemName: icon)
-                    .font(.system(size: 26))
+                    .font(.title)
                     .foregroundStyle(failure == .notFound ? Theme.muted : Theme.danger)
-                Text(error).font(.system(size: 14)).foregroundStyle(failure == .notFound ? Theme.fg : Theme.danger)
+                Text(error).font(Theme.Fonts.subheadline).foregroundStyle(failure == .notFound ? Theme.fg : Theme.danger)
                     .multilineTextAlignment(.center)
                 HStack(spacing: 10) {
                     if failure == .signInRequired {

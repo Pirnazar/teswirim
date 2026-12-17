@@ -9,26 +9,30 @@ struct ChatsScreen: View {
         NavigationStack(path: $router.path) {
             ConversationList()
                 .navigationTitle(L10n.t("tab.hatlar"))
-                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.large)
                 .toolbar {
-                    ToolbarItem(placement: .principal) { ScreenTitle(text: L10n.t("tab.hatlar")) }
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { showNewChat = true } label: { Image(systemName: "square.and.pencil") }
-                            .accessibilityLabel(L10n.t("chat.new"))
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            Haptics.light()
+                            showNewChat = true
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel(L10n.t("chat.new"))
+                        AccountsToolbarButton()
                     }
-                    ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
         .routing(browse: { model.openBrowser($0) }) { route in router.path.append(route) }
         .sheet(isPresented: $showNewChat) {
             NewChatSheet { conversation in router.path.append(.conversation(conversation)) }
+                .presentationDragIndicator(.visible)
         }
     }
 }
 
-/// Conversations of both sites. A `List` with the filter above it (like the feeds): no pinned header, no
-/// re-anchoring, and one loading indicator for the first load instead of one per site.
+/// Conversations of both sites in one filterable `List`.
 struct ConversationList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
@@ -87,21 +91,24 @@ struct ConversationList: View {
         case .signedOut:
             statusCard(site: site, text: L10n.f("chats.signedOut", site.displayName)) {
                 Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
-                    .buttonStyle(PillButtonStyle(kind: .primary))
+                    .buttonStyle(PillButtonStyle(kind: .accent, compact: true))
             }
         case .unavailable(let key):
             statusCard(site: site, text: L10n.t(key)) { EmptyView() }
         case .failed(let message):
             SourceErrorBanner(site: site, message: message) { Task { await model.chats.reload(site, signedIn: nil) } }
         case .idle, .loading, .loaded:
-            EmptyView() // loading is shown once for the whole list
+            EmptyView()
         }
     }
 
     private func statusCard<Action: View>(site: Site, text: String, @ViewBuilder action: () -> Action) -> some View {
         HStack(spacing: 10) {
             SourceBadge(site: site)
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(Theme.Fonts.footnote)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             action()
         }
@@ -119,31 +126,47 @@ struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AvatarView(url: conversation.peer?.avatarURL, name: conversation.title, size: 48)
-            VStack(alignment: .leading, spacing: 3) {
+            AvatarView(url: conversation.peer?.avatarURL, name: conversation.title, size: 50)
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(conversation.title).font(.system(size: 15, weight: unread ? .bold : .semibold))
-                        .foregroundStyle(Theme.fg).lineLimit(1)
+                    Text(conversation.title)
+                        .font(unread ? Theme.Fonts.headline : Theme.Fonts.subheadlineSemibold)
+                        .foregroundStyle(Theme.fg)
+                        .lineLimit(1)
                     SourceBadge(site: conversation.key.site)
                     if conversation.isRequest {
-                        Text(L10n.t("chat.request.badge")).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warn)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                        Text(L10n.t("chat.request.badge"))
+                            .font(Theme.Fonts.caption2Semibold)
+                            .foregroundStyle(Theme.warn)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
                             .background(Theme.warn.opacity(0.14), in: Capsule())
                     }
                     Spacer(minLength: 0)
                     if let date = conversation.lastMessageAt {
-                        Text(RelativeTime.short(date)).font(.system(size: 13)).foregroundStyle(unread ? Theme.accent : Theme.muted)
+                        Text(RelativeTime.short(date))
+                            .font(Theme.Fonts.footnote)
+                            .foregroundStyle(unread ? Theme.accent : Theme.muted)
                     }
                 }
                 HStack(spacing: 6) {
                     if conversation.isRequest {
-                        Text(L10n.t("chats.request")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.warn)
+                        Text(L10n.t("chats.request"))
+                            .font(Theme.Fonts.captionSemibold)
+                            .foregroundStyle(Theme.warn)
                     }
-                    Text(preview).font(.system(size: 14)).foregroundStyle(unread ? Theme.fg : Theme.muted).lineLimit(1)
+                    Text(preview)
+                        .font(Theme.Fonts.subheadline)
+                        .foregroundStyle(unread ? Theme.fg : Theme.muted)
+                        .lineLimit(1)
                     Spacer(minLength: 0)
                     if let count = conversation.unreadCount, count > 0 {
-                        Text("\(count)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 7).frame(minHeight: 20).background(Theme.accent, in: Capsule())
+                        Text("\(count)")
+                            .font(Theme.Fonts.captionSemibold)
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 7)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(Theme.accent, in: Capsule())
                     } else if conversation.hasUnread == true {
                         Circle().fill(Theme.accent).frame(width: 9, height: 9)
                     }
@@ -151,7 +174,7 @@ struct ConversationRow: View {
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint(unread ? L10n.t("a11y.unread") : "")

@@ -25,3 +25,9 @@ Chronological summary of completed work (verified against Git history, `README.m
    - Added Teswirler `/admin/*` and `/moderation/rules` endpoints to `TeswirlerClient` (content hide/restore/delete, article recommend/unrecommend, separate Pikir vs Blog comment delete routes, user status lookup and block/unblock, pending reports count probe, and timeout state reconciliation).
    - Added `ModerationStore` and `ModerationFormSheet` with `⋯` menus on Teswirler cards, detail toolbars, comments, and regular-user profiles. Added Turkmen and Russian strings and regression tests in `TeswirimTests/ModerationTests.swift`.
    - Added session regression coverage for timeouts and gateway responses during refresh in `TeswirimTests/SessionRefreshTests.swift`.
+9. **Notification routing** (PR #10):
+   - Unified notification destination routing, sign-in recovery and destination reloads. Added regression tests for notification taps.
+10. **Makalam REST API and iOS redesign** (2026-12-17):
+   - Added a REST client for feeds, articles, bookmarks, chats, profiles, search and notifications. The web client remains the default. The REST client uses a separate session and can be selected explicitly for integration testing.
+   - Public `/api/info/` and `/api/info/client/` returned HTTP 200 on 2026-12-17. The REST feed and article routes returned HTTP 403, and the existing web loader returned HTTP 200.
+   - Introduced a dedicated search tab, a compose sheet, native navigation titles, Dynamic Type styles and semantic colors. Tests cover REST request construction and session isolation.

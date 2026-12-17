@@ -13,20 +13,14 @@ struct FeedScreen: View {
         NavigationStack(path: $router.path) {
             FeedList(store: store) { route in router.path.append(route) }
                 .navigationTitle(tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
-                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.large)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        ScreenTitle(text: tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
+                    ToolbarItem(placement: .topBarLeading) { NotificationsBell() }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        ComposeToolbarButton()
+                        AccountsToolbarButton()
                     }
-                    ToolbarItem(placement: .topBarLeading) {
-                        HStack(spacing: 14) {
-                            NotificationsBell()
-                            SearchButton()
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { AccountsToolbarButton() }
                 }
-                .toolbarBackground(Theme.bg, for: .navigationBar)
                 .navigationDestination(for: Route.self) { route in
                     RouteView(route: route)
                 }
@@ -52,17 +46,14 @@ struct RouteView: View {
 
 /// The feed list. Built on `List` (a collection view with real cell sizing) instead of a lazy stack, whose
 /// estimated row heights were corrected while scrolling back up and made the list jump at the top.
-/// The filter bar sits above the list rather than as a pinned header, and the list never re-anchors
-/// itself: rows on screen only change by appending at the end. Late rows from Makalam's ranked feed
-/// wait behind the "N more" pill, which scrolls to the top and merges them in.
 struct FeedList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: FeedStore
     let open: (Route) -> Void
 
     var body: some View {
         @Bindable var store = store
         let items = store.visible
-        // Start the next page a few rows before the end, so scrolling rarely meets the spinner.
         let prefetch = Set(items.suffix(6).map(\.key))
         VStack(spacing: 0) {
             FilterBar(filter: $store.filter)
@@ -78,10 +69,10 @@ struct FeedList: View {
                         }
                         ForEach(items) { item in
                             FeedRow(item: item) { open(Route.open(item)) }
-                            .feedRow()
-                            .onAppear {
-                                if prefetch.contains(item.key) { Task { await store.loadMore() } }
-                            }
+                                .feedRow()
+                                .onAppear {
+                                    if prefetch.contains(item.key) { Task { await store.loadMore() } }
+                                }
                         }
                         footer
                             .frame(maxWidth: .infinity)
@@ -104,27 +95,30 @@ struct FeedList: View {
     private func topNotice(_ proxy: ScrollViewProxy) -> some View {
         if store.heldCount > 0 {
             Button {
+                Haptics.light()
                 store.revealHeld()
                 if let first = store.visible.first?.key {
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(first, anchor: .top) }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                        proxy.scrollTo(first, anchor: .top)
+                    }
                 }
             } label: {
                 Label(L10n.f("feed.heldPill", store.heldCount), systemImage: "arrow.up")
-                    .font(.system(size: 14, weight: .semibold))
             }
-            .buttonStyle(PillButtonStyle(kind: .primary))
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+            .buttonStyle(PillButtonStyle(kind: .accent, compact: true))
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
             .padding(.top, 10)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         } else if store.showingSnapshot {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(L10n.t("feed.updating")).font(.system(size: 13))
+                Text(L10n.t("feed.updating")).font(Theme.Fonts.footnote)
             }
             .foregroundStyle(Theme.muted)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Theme.surface, in: Capsule())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Theme.border.opacity(0.4), lineWidth: 0.5))
             .padding(.top, 10)
             .allowsHitTesting(false)
         }
@@ -135,20 +129,22 @@ struct FeedList: View {
         if store.isLoading || (store.visible.isEmpty && store.canLoadMore && store.failed.count < store.filter.sites.count) {
             ProgressView().padding(24).frame(maxWidth: .infinity)
         } else if store.visible.isEmpty {
-            EmptyStateView(systemImage: store.kind == .article ? "doc.text" : "text.bubble",
+            EmptyStateView(systemImage: store.kind == .article ? "book.pages" : "bubble.left.and.text.bubble.right",
                            title: L10n.t(store.failed.isEmpty ? "feed.empty" : "feed.unavailable"))
         } else if store.canLoadMore {
             Button(L10n.t("feed.more")) { Task { await store.loadMore() } }
                 .buttonStyle(PillButtonStyle(kind: .secondary))
                 .padding(20)
         } else {
-            Text(L10n.t("feed.end")).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(24)
+            Text(L10n.t("feed.end"))
+                .font(Theme.Fonts.footnote)
+                .foregroundStyle(Theme.muted)
+                .padding(24)
         }
     }
 }
 
-/// One feed row. The row opens its post with a tap gesture rather than a Button: in a `List` a Button
-/// swallows every tap in the row, while avatars, quotes, media and links need taps of their own.
+/// One feed row. Supports quick bookmark swipe action when the site offers bookmarks.
 struct FeedRow: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
@@ -157,8 +153,22 @@ struct FeedRow: View {
     var body: some View {
         let actions = model.postActions
         let shown = actions.current(item)
+        let canBookmark = actions.caps(shown.key.site)?.bookmarks == true
+        let isSaved = actions.state(shown).saved == true
         if !actions.isRemoved(item) {
             row(shown)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    if canBookmark {
+                        Button {
+                            Haptics.light()
+                            Task { await actions.toggleSaved(shown) }
+                        } label: {
+                            Label(L10n.t(isSaved ? "action.unsave" : "action.save"),
+                                  systemImage: isSaved ? "bookmark.slash.fill" : "bookmark.fill")
+                        }
+                        .tint(Theme.accent)
+                    }
+                }
                 .contextMenu {
                     ShareLink(item: shown.webURL) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
                     PostMenuItems(item: shown)
@@ -175,7 +185,6 @@ struct FeedRow: View {
         .onTapGesture(perform: open)
         .accessibilityAddTraits(.isButton)
         .task(id: item.key) {
-            // An article that stays on screen for a moment is loaded ahead of the tap.
             guard item.kind == .article else { return }
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
@@ -202,7 +211,7 @@ struct PostMenuItems: View {
 }
 
 extension View {
-    /// Edge-to-edge list row in the site's style: no insets, no system separator, page background.
+    /// Edge-to-edge list row: no default insets, no double system separator, semantic background.
     func feedRow() -> some View {
         listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
@@ -214,18 +223,45 @@ extension View {
 
 struct AuthorLine: View {
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let author: Author
     let site: Site
     let date: Date
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(author.displayName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.fg).lineLimit(1)
-                .onTapGesture { openRoute(.profile(site, author.username)) }
-            SourceBadge(site: site)
-            Text(RelativeTime.short(date)).font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(1)
-                .accessibilityLabel(RelativeTime.full(date))
-            Spacer(minLength: 0)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(author.displayName)
+                    .font(Theme.Fonts.subheadlineSemibold)
+                    .foregroundStyle(Theme.fg)
+                    .onTapGesture { openRoute(.profile(site, author.username)) }
+                HStack(spacing: 6) {
+                    SourceBadge(site: site)
+                    Text(RelativeTime.short(date))
+                        .font(Theme.Fonts.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityLabel(RelativeTime.full(date))
+                }
+            }
+        } else {
+            HStack(spacing: 6) {
+                Text(author.displayName)
+                    .font(Theme.Fonts.subheadlineSemibold)
+                    .foregroundStyle(Theme.fg)
+                    .lineLimit(1)
+                    .onTapGesture { openRoute(.profile(site, author.username)) }
+                SourceBadge(site: site)
+                Text("·")
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted.opacity(0.6))
+                    .accessibilityHidden(true)
+                Text(RelativeTime.short(date))
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .accessibilityLabel(RelativeTime.full(date))
+                Spacer(minLength: 0)
+            }
         }
     }
 }
@@ -239,24 +275,28 @@ struct PostRow: View {
         let hidden = model.moderation.isContentHidden(item) == true
         VStack(alignment: .leading, spacing: 6) {
             if let by = item.repostedBy {
-                RepostHeader(author: by, site: item.key.site).padding(.leading, Theme.Metrics.avatar + 12)
+                RepostHeader(author: by, site: item.key.site)
+                    .padding(.leading, Theme.Metrics.avatar + 12)
             }
             HStack(alignment: .top, spacing: 12) {
                 AvatarView(url: item.author.avatarURL, name: item.author.displayName)
                     .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
                     .accessibilityAddTraits(.isButton)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
                         CardModerationMenuButton(item: item)
                     }
                     ModerationStatusBadges(item: item)
                     if item.isReply {
-                        Text(L10n.t("post.isReply")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Text(L10n.t("post.isReply"))
+                            .font(Theme.Fonts.footnote)
+                            .foregroundStyle(Theme.muted)
                     }
                     if !item.text.isEmpty {
                         RichText(item.text, site: item.key.site)
-                            .font(.system(size: 15))
+                            .font(Theme.Fonts.body)
+                            .lineSpacing(3)
                             .foregroundStyle(Theme.body)
                             .lineLimit(12)
                             .fixedSize(horizontal: false, vertical: true)
@@ -264,18 +304,22 @@ struct PostRow: View {
                     }
                     PostAttachments(item: item)
                         .opacity(hidden ? 0.65 : 1)
-                    CountersRow(item: item).padding(.top, 6)
+                    CountersRow(item: item)
+                        .padding(.top, 2)
                 }
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
         .contentShape(Rectangle())
     }
 }
 
+/// Editorial card for long-form articles: New York serif title & excerpt, subtle framed cover, reading-time pill.
 struct ArticleRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
     let item: FeedItem
 
     var body: some View {
@@ -283,45 +327,58 @@ struct ArticleRow: View {
         VStack(alignment: .leading, spacing: 10) {
             if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
             HStack(spacing: 8) {
-                AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 24)
+                AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 26)
+                    .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
+                    .accessibilityAddTraits(.isButton)
                 AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
                 CardModerationMenuButton(item: item)
             }
             ModerationStatusBadges(item: item)
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let title = item.title {
-                        Text(title).font(.system(size: 18, weight: .bold)).tracking(-0.2).foregroundStyle(Theme.fg).lineLimit(3)
+                        Text(title)
+                            .font(Theme.Fonts.articleTitle)
+                            .foregroundStyle(Theme.fg)
+                            .lineLimit(3)
                     }
                     if !item.text.isEmpty {
-                        Text(item.text).font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(3)
+                        Text(item.text)
+                            .font(Theme.Fonts.articleExcerpt)
+                            .foregroundStyle(Theme.muted)
+                            .lineSpacing(2)
+                            .lineLimit(3)
                     }
                 }
                 Spacer(minLength: 0)
                 if let cover = item.coverURL {
-                    RemoteImage(url: cover, points: 88)
-                    .frame(width: 88, height: 88)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    RemoteImage(url: cover, points: 96)
+                        .frame(width: 96, height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border.opacity(0.45), lineWidth: 0.5))
                 }
             }
             .opacity(hidden ? 0.65 : 1)
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if let minutes = item.readMinutes {
                     Text(L10n.f("article.minutes", minutes))
+                        .font(Theme.Fonts.captionSemibold)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Theme.surface, in: Capsule())
                 }
                 CountersRow(item: item)
             }
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.muted)
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
         .contentShape(Rectangle())
     }
 }
 
-/// Replies, like, repost and bookmark of a post. Like / repost / bookmark are buttons where the post's site
-/// offers them (Teswirler: like, bookmark; Makalam: like, repost); signed out, a tap asks to sign in there.
+/// Interactive post counters with 44x44pt Apple HIG touch targets and light haptic feedback.
 struct CountersRow: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
@@ -330,39 +387,58 @@ struct CountersRow: View {
         let actions = model.postActions
         let state = actions.state(item)
         let caps = actions.caps(item.key.site)
-        HStack(spacing: 22) {
+        HStack(spacing: 6) {
             if let replies = item.replyCount {
-                Label("\(replies)", systemImage: "bubble.right").accessibilityLabel(L10n.f("a11y.replies", replies))
+                Label("\(replies)", systemImage: "bubble.right")
+                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                    .accessibilityLabel(L10n.f("a11y.replies", replies))
             }
             if caps?.likes == true {
-                Button { Task { await actions.toggleLike(item) } } label: {
+                Button {
+                    Haptics.light()
+                    Task { await actions.toggleLike(item) }
+                } label: {
                     Label("\(max(0, state.likeCount ?? 0))", systemImage: state.liked == true ? "heart.fill" : "heart")
-                        .foregroundStyle(state.liked == true ? Theme.danger : Theme.muted)
+                        .foregroundStyle(state.liked == true ? Theme.like : Theme.muted)
+                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(L10n.t(state.liked == true ? "action.unlike" : "action.like"))
                 .accessibilityValue(L10n.f("a11y.likes", state.likeCount ?? 0))
             } else if let likes = state.likeCount {
-                Label("\(likes)", systemImage: "heart").accessibilityLabel(L10n.f("a11y.likes", likes))
+                Label("\(likes)", systemImage: "heart")
+                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                    .accessibilityLabel(L10n.f("a11y.likes", likes))
             }
             if caps?.reposts == true {
-                Button { Task { await actions.toggleRepost(item) } } label: {
+                Button {
+                    Haptics.light()
+                    Task { await actions.toggleRepost(item) }
+                } label: {
                     Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
                         .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
+                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
             }
             Spacer(minLength: 0)
             if caps?.bookmarks == true {
-                Button { Task { await actions.toggleSaved(item) } } label: {
+                Button {
+                    Haptics.light()
+                    Task { await actions.toggleSaved(item) }
+                } label: {
                     Image(systemName: state.saved == true ? "bookmark.fill" : "bookmark")
                         .foregroundStyle(state.saved == true ? Theme.accent : Theme.muted)
+                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(L10n.t(state.saved == true ? "action.unsave" : "action.save"))
             }
         }
         .buttonStyle(.borderless)
         .labelStyle(CompactLabelStyle())
-        .font(.system(size: 13))
+        .font(Theme.Fonts.footnote)
         .foregroundStyle(Theme.muted)
     }
 }
@@ -373,12 +449,10 @@ struct CompactLabelStyle: LabelStyle {
     }
 }
 
-/// Plain post text with tappable links, @mentions and #tags highlighted like on makalam.com.
+/// Plain post text with tappable links, @mentions and #tags highlighted.
 struct RichText: View {
     let text: String
     let site: Site?
-    /// Text drawn on the accent colour (own chat bubbles): links and mentions use the bubble's text colour,
-    /// underlined, instead of the accent colour that would vanish there.
     var onAccent = false
     init(_ text: String, site: Site? = nil, onAccent: Bool = false) {
         self.text = text; self.site = site; self.onAccent = onAccent
@@ -401,7 +475,6 @@ struct RichText: View {
         }
         if let regex = try? NSRegularExpression(pattern: #"(?<![\w@/.])[@#][\p{L}\p{N}_.]+"#) {
             for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                // A @name inside a link (makalam.com/@name) stays part of that link.
                 guard !linkRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
                       let range = Range(match.range, in: out) else { continue }
                 let token = ns.substring(with: match.range)

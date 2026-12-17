@@ -4,6 +4,8 @@
      cannot express live here: background app refresh for notification checks. -->
 <plist version="1.0">
 <dict>
+	<key>MakalamRESTEnabled</key>
+	<string>$(MAKALAM_REST_ENABLED)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>dev.pirnazar.teswirim.refresh</string>

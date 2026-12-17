@@ -1,7 +1,7 @@
 # Project Context — Teswirim
 
 ## Purpose
-Teswirim is a native iOS (SwiftUI, iOS 17+) client unifying **makalam.com** and **teswirler.com** into a single four-tab reader and social client (**Pikirler**, **Makalalar**, **Ýaz**, **Hatlar**). Its primary UI language is Turkmen (`developmentRegion = tk`), with Russian localization (`Teswirim/Resources/Localizable.xcstrings`).
+Teswirim is a native iOS (SwiftUI, iOS 17+) client unifying **makalam.com** and **teswirler.com** into a single four-tab reader and social client (**Pikirler**, **Makalalar**, **Hatlar**, **Gözleg**) with a compose sheet. Its primary UI language is Turkmen (`developmentRegion = tk`), with Russian localization (`Teswirim/Resources/Localizable.xcstrings`).
 
 ## Tech Stack
 - **Language / Frameworks**: Swift 5.9+ (`swift-tools-version:5.9` in `Package.swift`), SwiftUI (iOS 17+), Foundation / URLSession, AVFoundation (video thumbnails/playback), Security (Keychain), BackgroundTasks (`BGAppRefreshTask`), UserNotifications.
