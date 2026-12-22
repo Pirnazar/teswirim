@@ -118,6 +118,7 @@ public actor MakalamRESTClient: SiteClient {
         caps.search = true                   // `GET /api/search/{posts|articles|people}/`
         caps.chatRequests = true             // `folder=requests`, `POST .../accept/` | `.../decline/`
         caps.chatPeopleSearch = true         // `GET /api/chat/people/?q=`
+        caps.savedLists = true               // `GET /api/posts/saved/`
         self.capabilities = caps
 
         let stored = vault.load() ?? StoredSession()
@@ -1006,6 +1007,12 @@ public actor MakalamRESTClient: SiteClient {
         if let cursor { query.append(.init(name: "cursor", value: cursor)) }
         let json = try await apiRequest("GET", "/api/posts/saved/", query: query, authenticated: true)
         return Self.page(from: json, kind: nil)
+    }
+
+    public func savedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        let page = try await savedPosts(cursor: cursor)
+        return SourcePage(items: page.items.filter { $0.kind == kind },
+                          nextCursor: page.nextCursor, hasMore: page.hasMore, oldestDate: page.oldestDate)
     }
 
     /// `POST /api/posts/{id}/poll/vote/` `{ option }` -> `{ poll }`.

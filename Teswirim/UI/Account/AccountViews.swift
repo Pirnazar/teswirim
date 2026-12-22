@@ -104,10 +104,23 @@ struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var onSignIn: ((Site) -> Void)? = nil
+    @State private var path: [Route] = []
+
+    private var hasSavedSupport: Bool {
+        Site.allCases.contains { model.account($0) != nil && model.clients[$0]?.capabilities.savedLists == true }
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                if hasSavedSupport {
+                    Section {
+                        NavigationLink(value: Route.saved) {
+                            Label(L10n.t("saved.title"), systemImage: "bookmark")
+                                .font(Theme.Fonts.body)
+                        }
+                    }
+                }
                 ForEach(Site.allCases) { site in
                     Section {
                         if let account = model.account(site) {
@@ -169,7 +182,9 @@ struct AccountsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(L10n.t("action.close")) { dismiss() } }
             }
+            .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
+        .routing(browse: { model.openBrowser($0) }) { route in path.append(route) }
     }
 }
 

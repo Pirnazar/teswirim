@@ -90,9 +90,8 @@ final class SocialTests: XCTestCase {
     func testCapabilities() {
         let clients = ClientFactory.make(store: MemorySecretStore())
         let t = clients[.teswirler]!.capabilities, m = clients[.makalam]!.capabilities
-        XCTAssertTrue(t.likes && t.bookmarks && t.pollVoting && t.deletePosts && t.follow && t.search)
-        XCTAssertFalse(t.reposts, "Teswirler has no reposts")
-        XCTAssertFalse(t.editPosts, "pikirler cannot be edited on Teswirler")
+        XCTAssertTrue(t.likes && t.reposts && t.quotePosts && t.bookmarks && t.pollVoting && t.editPosts && t.deletePosts && t.follow && t.search)
+        XCTAssertTrue(t.commentLikes && t.deleteComments && t.deleteConversations && t.topics && t.userSafety && t.savedLists && t.followersLists && t.onlineUsers && t.pushTokens)
         XCTAssertTrue(m.likes && m.reposts && m.pollVoting && m.editPosts && m.deletePosts && m.follow && m.search)
         XCTAssertFalse(m.bookmarks, "The existing web transport has no bookmark support")
         XCTAssertTrue(m.chatRequests && m.chatPeopleSearch)
@@ -100,6 +99,7 @@ final class SocialTests: XCTestCase {
         XCTAssertTrue(clients[.makalam] is MakalamClient)
         XCTAssertTrue(experimental[.makalam] is MakalamRESTClient)
         XCTAssertTrue(experimental[.makalam]?.capabilities.bookmarks == true)
+        XCTAssertTrue(experimental[.makalam]?.capabilities.savedLists == true)
     }
 
     func testMakalamTransportsKeepTheirSessionsSeparate() {

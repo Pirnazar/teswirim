@@ -18,6 +18,7 @@ struct ProfileView: View {
     @State private var loadingItems = false
     @State private var startingChat = false
     @State private var chatError: String?
+    @State private var followSheet: FollowListSheet.Mode?
 
     init(site: Site, username: String) {
         self.site = site
@@ -32,7 +33,11 @@ struct ProfileView: View {
             Group {
                 if let profile {
                     ProfileHeader(profile: profile, canMessage: canMessage(profile), startingChat: startingChat,
-                                  chatError: chatError) { Task { await startChat(profile) } }
+                                  chatError: chatError,
+                                  onShowFollowers: client?.capabilities.followersLists == true ? { followSheet = .followers } : nil,
+                                  onShowFollowing: client?.capabilities.followersLists == true ? { followSheet = .following } : nil) {
+                        Task { await startChat(profile) }
+                    }
                 } else if let error {
                     VStack(spacing: 12) {
                         Text(error).font(Theme.Fonts.subheadline).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
@@ -89,34 +94,74 @@ struct ProfileView: View {
                 ShareLink(item: profile?.webURL ?? site.webBase) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
-            if let profile,
-               let status = model.moderation.userStatus(for: profile),
-               model.moderation.canModerateUser(status) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Section(L10n.t("mod.section")) {
-                            if status.blocked {
+            if let profile {
+                let modStatus = model.moderation.userStatus(for: profile)
+                let canModerate = modStatus.map { model.moderation.canModerateUser($0) } ?? false
+                let isOther = model.account(site)?.username.lowercased() != profile.username.lowercased()
+                let canSafety = isOther && model.postActions.canReport(site)
+                if canModerate || canSafety {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            if canSafety {
+                                let muted = model.postActions.isMutedByMe(profile)
+                                let blocked = model.postActions.isBlockedByMe(profile)
                                 Button {
-                                    model.moderation.beginUserAction(block: false, user: status)
+                                    Haptics.light()
+                                    Task { await model.postActions.toggleMute(profile) }
                                 } label: {
-                                    Label(L10n.t("mod.user.unblock"), systemImage: "person.badge.plus")
+                                    Label(L10n.t(muted ? "safety.unmute" : "safety.mute"),
+                                          systemImage: muted ? "speaker.wave.2" : "speaker.slash")
                                 }
-                                .disabled(model.moderation.isUserBusy(status.userID))
-                            } else {
+                                Button(role: blocked ? nil : .destructive) {
+                                    Haptics.light()
+                                    Task { await model.postActions.togglePersonalBlock(profile) }
+                                } label: {
+                                    Label(L10n.t(blocked ? "safety.unblock" : "safety.block"),
+                                          systemImage: blocked ? "hand.raised.slash" : "hand.raised")
+                                }
                                 Button(role: .destructive) {
-                                    model.moderation.beginUserAction(block: true, user: status)
+                                    model.postActions.reporting = ReportRequest(
+                                        site: site,
+                                        targetType: .user,
+                                        targetID: profile.userID ?? profile.username,
+                                        label: "\(profile.displayName) (@\(profile.username))"
+                                    )
                                 } label: {
-                                    Label(L10n.t("mod.user.block"), systemImage: "person.slash")
+                                    Label(L10n.t("report.action"), systemImage: "flag")
                                 }
-                                .disabled(model.moderation.isUserBusy(status.userID))
                             }
+                            if canModerate, let status = modStatus {
+                                Section(L10n.t("mod.section")) {
+                                    if status.blocked {
+                                        Button {
+                                            model.moderation.beginUserAction(block: false, user: status)
+                                        } label: {
+                                            Label(L10n.t("mod.user.unblock"), systemImage: "person.badge.plus")
+                                        }
+                                        .disabled(model.moderation.isUserBusy(status.userID))
+                                    } else {
+                                        Button(role: .destructive) {
+                                            model.moderation.beginUserAction(block: true, user: status)
+                                        } label: {
+                                            Label(L10n.t("mod.user.block"), systemImage: "person.slash")
+                                        }
+                                        .disabled(model.moderation.isUserBusy(status.userID))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                        .accessibilityLabel(L10n.t("post.more"))
                     }
-                    .accessibilityLabel(L10n.t("post.more"))
                 }
             }
+        }
+        .sheet(item: $followSheet) { mode in
+            FollowListSheet(site: site, username: profile?.username ?? username, mode: mode) { targetUsername in
+                openRoute(.profile(site, targetUsername))
+            }
+            .presentationDragIndicator(.visible)
         }
         .refreshable { await load() }
         .task { if profile == nil { await load() } }
@@ -250,6 +295,8 @@ private struct ProfileHeader: View {
     let canMessage: Bool
     let startingChat: Bool
     let chatError: String?
+    var onShowFollowers: (() -> Void)? = nil
+    var onShowFollowing: (() -> Void)? = nil
     let message: () -> Void
 
     var body: some View {
@@ -275,6 +322,7 @@ private struct ProfileHeader: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Text(profile.displayName).font(.title2.bold()).foregroundStyle(Theme.fg)
+                    if profile.isVerified == true { VerifiedBadge() }
                     SourceBadge(site: profile.site)
                     if profile.isPrivate { Image(systemName: "lock.fill").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted) }
                 }
@@ -347,21 +395,27 @@ private struct ProfileHeader: View {
     private var counters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
-                counter(profile.followers, "profile.followers")
-                counter(profile.following, "profile.following")
-                counter(profile.posts, "profile.posts")
-                counter(profile.articles, "profile.articles")
+                counter(profile.followers, "profile.followers", action: onShowFollowers)
+                counter(profile.following, "profile.following", action: onShowFollowing)
+                counter(profile.posts, "profile.posts", action: nil)
+                counter(profile.articles, "profile.articles", action: nil)
             }
             .font(Theme.Fonts.subheadline)
         }
     }
 
     @ViewBuilder
-    private func counter(_ value: Int?, _ key: String) -> some View {
+    private func counter(_ value: Int?, _ key: String, action: (() -> Void)?) -> some View {
         if let value {
-            HStack(spacing: 4) {
+            let label = HStack(spacing: 4) {
                 Text("\(value)").fontWeight(.semibold).foregroundStyle(Theme.fg)
                 Text(L10n.t(key)).foregroundStyle(Theme.muted)
+            }
+            if let action {
+                Button(action: action) { label }
+                    .buttonStyle(.plain)
+            } else {
+                label
             }
         }
     }

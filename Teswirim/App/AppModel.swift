@@ -19,6 +19,10 @@ enum Route: Hashable {
     case search
     /// Posts with a hashtag on both sites.
     case tag(String)
+    /// Topic feed (Teswirler Mowzuklar).
+    case topic(Topic)
+    /// Saved bookmarks across signed-in accounts.
+    case saved
 
     static func open(_ item: FeedItem) -> Route { item.kind == .article ? .article(item) : .post(item) }
 }
@@ -84,6 +88,7 @@ final class AppModel {
         moderation = ModerationStore(clients: clients)
         postActions.accounts = { [unowned self] in self.accounts }
         postActions.signInSite = { [unowned self] site in self.loginSite = site }
+        postActions.onQuotedPublished = { [unowned self] created in self.showPublished(created) }
         moderation.accounts = { [unowned self] in self.accounts }
         moderation.onAccountUpdated = { [unowned self] site, account in
             self.accounts[site] = account
@@ -126,6 +131,7 @@ final class AppModel {
         // Refresh Teswirler account metadata (including server role) without blocking startup.
         if accounts[.teswirler] != nil {
             Task { await refreshAccount(.teswirler) }
+            Task { await postActions.loadRelations(.teswirler) }
         }
     }
 
@@ -303,7 +309,7 @@ final class AppModel {
         }
     }
 
-    /// Dismisses the compose sheet, inserts the post into Pikirler, and opens it.
+    /// Dismisses the compose sheet, inserts the new post into Pikirler, and opens it.
     func showPublished(_ item: FeedItem) {
         showCompose = false
         pikirler.controller.insert(item)

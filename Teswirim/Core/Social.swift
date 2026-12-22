@@ -57,3 +57,43 @@ public extension Profile {
         return copy
     }
 }
+
+// MARK: - Safety, Reports & Comment State
+
+public struct CommentLikeState: Equatable, Sendable {
+    public var liked: Bool
+    public var likeCount: Int?
+    public init(liked: Bool, likeCount: Int? = nil) {
+        self.liked = liked; self.likeCount = likeCount
+    }
+}
+
+public enum ReportTarget: String, Sendable, Equatable {
+    case teswir = "TESWIR"
+    case blog = "BLOG"
+    case teswirComment = "TESWIR_COMMENT"
+    case blogComment = "COMMENT"
+    case user = "USER"
+    case message = "MESSAGE"
+}
+
+public enum ReportReason: String, CaseIterable, Identifiable, Sendable {
+    case spam = "SPAM"
+    case harassment = "HARASSMENT"
+    case hateSpeech = "HATE_SPEECH"
+    case inappropriate = "INAPPROPRIATE"
+    case misinformation = "MISINFORMATION"
+    case other = "OTHER"
+
+    public var id: String { rawValue }
+    public var localizationKey: String { "report.reason.\(rawValue.lowercased())" }
+}
+
+public struct UserRelations: Equatable, Sendable {
+    public var blockedUsernames: Set<String>
+    public var mutedUsernames: Set<String>
+    public init(blockedUsernames: Set<String> = [], mutedUsernames: Set<String> = []) {
+        self.blockedUsernames = blockedUsernames
+        self.mutedUsernames = mutedUsernames
+    }
+}

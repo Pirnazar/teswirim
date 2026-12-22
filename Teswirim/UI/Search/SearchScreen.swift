@@ -41,6 +41,9 @@ struct SearchScreen: View {
     @State private var errors: [Site: String] = [:]
     @State private var loading = false
     @State private var searched = ""
+    @State private var onlineUsers: [Author] = []
+    @State private var topics: [Topic] = []
+    @State private var loadedExplore = false
 
     private var sites: [Site] {
         filter.sites.filter { model.clients[$0]?.capabilities.search == true }
@@ -76,9 +79,21 @@ struct SearchScreen: View {
                 if loading {
                     ProgressView().frame(maxWidth: .infinity).padding(24).feedRow()
                 } else if searched.isEmpty {
-                    EmptyStateView(systemImage: "magnifyingglass", title: L10n.t("search.hint"))
-                        .frame(maxWidth: .infinity)
-                        .feedRow()
+                    if filter != .makalam && (!onlineUsers.isEmpty || !topics.isEmpty) {
+                        if !onlineUsers.isEmpty {
+                            OnlineUsersStrip(users: onlineUsers)
+                                .feedRow()
+                            Hairline().feedRow()
+                        }
+                        if !topics.isEmpty {
+                            TopicsSection(topics: topics)
+                                .feedRow()
+                        }
+                    } else {
+                        EmptyStateView(systemImage: "magnifyingglass", title: L10n.t("search.hint"))
+                            .frame(maxWidth: .infinity)
+                            .feedRow()
+                    }
                 } else if isEmpty {
                     ContentUnavailableView.search(text: searched)
                         .padding(.vertical, 24)
@@ -115,6 +130,14 @@ struct SearchScreen: View {
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             await run()
+        }
+        .task {
+            guard !loadedExplore, let client = model.clients[.teswirler] else { return }
+            loadedExplore = true
+            async let online = try? client.onlineUsers()
+            async let topicList = try? client.topics()
+            onlineUsers = await online ?? []
+            topics = await topicList ?? []
         }
     }
 
@@ -196,6 +219,7 @@ struct PersonRow: View {
                             .font(Theme.Fonts.subheadlineSemibold)
                             .foregroundStyle(Theme.fg)
                             .lineLimit(1)
+                        if person.isVerified == true { VerifiedBadge() }
                         SourceBadge(site: site)
                     }
                     Text("@\(person.username)")

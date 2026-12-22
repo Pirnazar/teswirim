@@ -91,9 +91,9 @@ struct CardModerationMenuButton: View {
                 PostMenuItems(item: item)
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(Theme.Fonts.subheadlineSemibold)
+                    .font(Theme.Fonts.footnoteSemibold)
                     .foregroundStyle(Theme.muted)
-                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
+                    .frame(minWidth: 32, minHeight: 24, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)

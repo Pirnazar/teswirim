@@ -40,6 +40,8 @@ struct RouteView: View {
         case .notifications: NotificationsScreen()
         case .search: SearchScreen()
         case .tag(let tag): TagScreen(tag: tag)
+        case .topic(let topic): TopicScreen(topic: topic)
+        case .saved: SavedScreen()
         }
     }
 }
@@ -178,8 +180,13 @@ struct FeedRow: View {
 
     private func row(_ shown: FeedItem) -> some View {
         VStack(spacing: 0) {
-            if shown.kind == .article { ArticleRow(item: shown) } else { PostRow(item: shown) }
-            Hairline()
+            if shown.kind == .article {
+                ArticleRow(item: shown)
+                Hairline().padding(.leading, Theme.Metrics.rowPadding)
+            } else {
+                PostRow(item: shown)
+                Hairline().padding(.leading, Theme.Metrics.rowPadding + Theme.Metrics.avatar + 10)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
@@ -193,18 +200,41 @@ struct FeedRow: View {
     }
 }
 
-/// "Edit" and "Delete" for my own posts, plus Teswirler moderation actions when signed in as MODERATOR / ADMIN.
+/// Quote, Edit, Delete, Report and Teswirler moderation actions for a post.
 struct PostMenuItems: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
 
     var body: some View {
         let actions = model.postActions
+        if actions.canQuote(item) {
+            Button {
+                if actions.isSignedIn(item.key.site) {
+                    actions.quoting = item
+                } else {
+                    model.loginSite = item.key.site
+                }
+            } label: {
+                Label(L10n.t("quote.action"), systemImage: "quote.opening")
+            }
+        }
         if actions.canEdit(item) {
             Button { actions.editing = item } label: { Label(L10n.t("post.edit"), systemImage: "pencil") }
         }
         if actions.canDelete(item) {
             Button(role: .destructive) { actions.confirmDelete = item } label: { Label(L10n.t("post.delete"), systemImage: "trash") }
+        }
+        if actions.canReport(item.key.site) && !actions.canDelete(item) {
+            Button(role: .destructive) {
+                actions.reporting = ReportRequest(
+                    site: item.key.site,
+                    targetType: item.kind == .article ? .blog : .teswir,
+                    targetID: item.key.id,
+                    label: item.title ?? (item.text.isEmpty ? "@\(item.author.username)" : item.text)
+                )
+            } label: {
+                Label(L10n.t("report.action"), systemImage: "flag")
+            }
         }
         ModerationContentMenuSection(item: item)
     }
@@ -231,10 +261,13 @@ struct AuthorLine: View {
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 3) {
-                Text(author.displayName)
-                    .font(Theme.Fonts.subheadlineSemibold)
-                    .foregroundStyle(Theme.fg)
-                    .onTapGesture { openRoute(.profile(site, author.username)) }
+                HStack(spacing: 4) {
+                    Text(author.displayName)
+                        .font(Theme.Fonts.subheadlineSemibold)
+                        .foregroundStyle(Theme.fg)
+                        .onTapGesture { openRoute(.profile(site, author.username)) }
+                    if author.isVerified == true { VerifiedBadge() }
+                }
                 HStack(spacing: 6) {
                     SourceBadge(site: site)
                     Text(RelativeTime.short(date))
@@ -250,6 +283,7 @@ struct AuthorLine: View {
                     .foregroundStyle(Theme.fg)
                     .lineLimit(1)
                     .onTapGesture { openRoute(.profile(site, author.username)) }
+                if author.isVerified == true { VerifiedBadge() }
                 SourceBadge(site: site)
                 Text("·")
                     .font(Theme.Fonts.footnote)
@@ -273,16 +307,17 @@ struct PostRow: View {
 
     var body: some View {
         let hidden = model.moderation.isContentHidden(item) == true
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if let by = item.repostedBy {
                 RepostHeader(author: by, site: item.key.site)
-                    .padding(.leading, Theme.Metrics.avatar + 12)
+                    .padding(.leading, Theme.Metrics.avatar + 10)
             }
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 AvatarView(url: item.author.avatarURL, name: item.author.displayName)
+                    .padding(.top, 1)
                     .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
                     .accessibilityAddTraits(.isButton)
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
                         CardModerationMenuButton(item: item)
@@ -290,33 +325,32 @@ struct PostRow: View {
                     ModerationStatusBadges(item: item)
                     if item.isReply {
                         Text(L10n.t("post.isReply"))
-                            .font(Theme.Fonts.footnote)
+                            .font(Theme.Fonts.caption)
                             .foregroundStyle(Theme.muted)
                     }
                     if !item.text.isEmpty {
                         RichText(item.text, site: item.key.site)
-                            .font(Theme.Fonts.body)
-                            .lineSpacing(3)
+                            .font(Theme.Fonts.feedBody)
+                            .lineSpacing(1.5)
                             .foregroundStyle(Theme.body)
-                            .lineLimit(12)
+                            .lineLimit(6)
                             .fixedSize(horizontal: false, vertical: true)
                             .opacity(hidden ? 0.65 : 1)
                     }
-                    PostAttachments(item: item)
+                    PostAttachments(item: item, compact: true)
                         .opacity(hidden ? 0.65 : 1)
-                    CountersRow(item: item)
-                        .padding(.top, 2)
+                    CountersRow(item: item, compact: true)
                 }
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
         .contentShape(Rectangle())
     }
 }
 
-/// Editorial card for long-form articles: New York serif title & excerpt, subtle framed cover, reading-time pill.
+/// Compact editorial card for long-form articles: New York serif title & excerpt, framed cover, reading-time pill.
 struct ArticleRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
@@ -324,73 +358,76 @@ struct ArticleRow: View {
 
     var body: some View {
         let hidden = model.moderation.isContentHidden(item) == true
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
-            HStack(spacing: 8) {
-                AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 26)
+            HStack(spacing: 6) {
+                AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 20)
                     .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
                     .accessibilityAddTraits(.isButton)
                 AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
                 CardModerationMenuButton(item: item)
             }
             ModerationStatusBadges(item: item)
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let title = item.title {
                         Text(title)
                             .font(Theme.Fonts.articleTitle)
                             .foregroundStyle(Theme.fg)
-                            .lineLimit(3)
+                            .lineLimit(2)
                     }
                     if !item.text.isEmpty {
                         Text(item.text)
                             .font(Theme.Fonts.articleExcerpt)
                             .foregroundStyle(Theme.muted)
-                            .lineSpacing(2)
-                            .lineLimit(3)
+                            .lineSpacing(1.5)
+                            .lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
                 if let cover = item.coverURL {
-                    RemoteImage(url: cover, points: 96)
-                        .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border.opacity(0.45), lineWidth: 0.5))
+                    RemoteImage(url: cover, points: 74)
+                        .frame(width: 74, height: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border.opacity(0.45), lineWidth: 0.5))
                 }
             }
             .opacity(hidden ? 0.65 : 1)
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if let minutes = item.readMinutes {
                     Text(L10n.f("article.minutes", minutes))
-                        .font(Theme.Fonts.captionSemibold)
+                        .font(Theme.Fonts.caption2Semibold)
                         .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
                         .background(Theme.surface, in: Capsule())
                 }
-                CountersRow(item: item)
+                CountersRow(item: item, compact: true)
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.top, 16)
-        .padding(.bottom, 8)
+        .padding(.top, 11)
+        .padding(.bottom, 5)
         .contentShape(Rectangle())
     }
 }
 
-/// Interactive post counters with 44x44pt Apple HIG touch targets and light haptic feedback.
+/// Interactive post counters: compact in feed rows, spacious in detail views.
 struct CountersRow: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
+    var compact: Bool = false
+
+    private var rowHeight: CGFloat { compact ? Theme.Metrics.compactActionHeight : Theme.Metrics.minTouch }
 
     var body: some View {
         let actions = model.postActions
         let state = actions.state(item)
         let caps = actions.caps(item.key.site)
-        HStack(spacing: 6) {
+        HStack(spacing: compact ? 4 : 6) {
             if let replies = item.replyCount {
                 Label("\(replies)", systemImage: "bubble.right")
-                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                    .frame(minWidth: 40, minHeight: rowHeight, alignment: .leading)
                     .accessibilityLabel(L10n.f("a11y.replies", replies))
             }
             if caps?.likes == true {
@@ -400,27 +437,55 @@ struct CountersRow: View {
                 } label: {
                     Label("\(max(0, state.likeCount ?? 0))", systemImage: state.liked == true ? "heart.fill" : "heart")
                         .foregroundStyle(state.liked == true ? Theme.like : Theme.muted)
-                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                        .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(L10n.t(state.liked == true ? "action.unlike" : "action.like"))
                 .accessibilityValue(L10n.f("a11y.likes", state.likeCount ?? 0))
             } else if let likes = state.likeCount {
                 Label("\(likes)", systemImage: "heart")
-                    .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
+                    .frame(minWidth: 40, minHeight: rowHeight, alignment: .leading)
                     .accessibilityLabel(L10n.f("a11y.likes", likes))
             }
-            if caps?.reposts == true {
-                Button {
-                    Haptics.light()
-                    Task { await actions.toggleRepost(item) }
-                } label: {
-                    Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
-                        .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
-                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .leading)
-                        .contentShape(Rectangle())
+            if caps?.reposts == true && (item.kind == .pikir || item.key.site == .makalam) {
+                if caps?.quotePosts == true && item.kind == .pikir {
+                    Menu {
+                        Button {
+                            Haptics.light()
+                            Task { await actions.toggleRepost(item) }
+                        } label: {
+                            Label(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"),
+                                  systemImage: "arrow.2.squarepath")
+                        }
+                        Button {
+                            Haptics.light()
+                            if actions.isSignedIn(item.key.site) {
+                                actions.quoting = item
+                            } else {
+                                model.loginSite = item.key.site
+                            }
+                        } label: {
+                            Label(L10n.t("quote.action"), systemImage: "quote.opening")
+                        }
+                    } label: {
+                        Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                            .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
+                            .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
+                } else {
+                    Button {
+                        Haptics.light()
+                        Task { await actions.toggleRepost(item) }
+                    } label: {
+                        Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                            .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
+                            .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
                 }
-                .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
             }
             Spacer(minLength: 0)
             if caps?.bookmarks == true {
@@ -430,7 +495,7 @@ struct CountersRow: View {
                 } label: {
                     Image(systemName: state.saved == true ? "bookmark.fill" : "bookmark")
                         .foregroundStyle(state.saved == true ? Theme.accent : Theme.muted)
-                        .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .trailing)
+                        .frame(minWidth: 40, minHeight: rowHeight, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(L10n.t(state.saved == true ? "action.unsave" : "action.save"))
@@ -438,7 +503,7 @@ struct CountersRow: View {
         }
         .buttonStyle(.borderless)
         .labelStyle(CompactLabelStyle())
-        .font(Theme.Fonts.footnote)
+        .font(compact ? Theme.Fonts.caption : Theme.Fonts.footnote)
         .foregroundStyle(Theme.muted)
     }
 }

@@ -39,6 +39,7 @@ struct PostDetailView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(shown.author.displayName).font(Theme.Fonts.headline).foregroundStyle(Theme.fg)
+                                if shown.author.isVerified == true { VerifiedBadge() }
                                 SourceBadge(site: shown.key.site)
                             }
                             Text("@\(shown.author.username)").font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted)
@@ -57,10 +58,16 @@ struct PostDetailView: View {
                             .textSelection(.enabled)
                     }
                     PostAttachments(item: shown)
-                    Text(RelativeTime.full(shown.publishedAt))
-                        .font(Theme.Fonts.footnote)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.top, 2)
+                    HStack(spacing: 6) {
+                        Text(RelativeTime.full(shown.publishedAt))
+                        if shown.editedAt != nil {
+                            Text("·")
+                            Text(L10n.t("post.edited"))
+                        }
+                    }
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.top, 2)
                     CountersRow(item: shown)
                 }
                 .padding(Theme.Metrics.rowPadding)
@@ -80,7 +87,8 @@ struct PostDetailView: View {
                 ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
-            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.moderation.canModerate(shown) {
+            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.postActions.canQuote(shown)
+                || model.postActions.canReport(shown.key.site) || model.moderation.canModerate(shown) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { PostMenuItems(item: shown) } label: { Image(systemName: "ellipsis.circle") }
                         .accessibilityLabel(L10n.t("post.more"))
@@ -169,7 +177,9 @@ struct CommentsSection: View {
     let retry: () -> Void
 
     var body: some View {
-        let visibleComments = comments.filter { !model.moderation.isCommentDeleted($0.key) }
+        let visibleComments = comments.filter {
+            !model.moderation.isCommentDeleted($0.key) && !model.postActions.isCommentDeleted($0.key)
+        }
         VStack(alignment: .leading, spacing: 0) {
             if let error {
                 HStack {
@@ -292,25 +302,52 @@ struct CommentRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AvatarView(url: comment.author.avatarURL, name: comment.author.displayName, size: 32)
+        HStack(alignment: .top, spacing: 10) {
+            AvatarView(url: comment.author.avatarURL, name: comment.author.displayName, size: 30)
+                .padding(.top, 1)
                 .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(comment.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
-                        .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
+                    HStack(spacing: 4) {
+                        Text(comment.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
+                            .onTapGesture { openRoute(.profile(comment.key.site, comment.author.username)) }
+                        if comment.author.isVerified == true { VerifiedBadge() }
+                    }
                     if let date = comment.createdAt {
-                        Text(RelativeTime.short(date)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
+                        Text(RelativeTime.short(date)).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
                     }
                     Spacer(minLength: 0)
-                    if let post, canModerate {
+                    let canDeleteOwn = model.postActions.canDeleteComment(comment)
+                    let canReport = model.postActions.canReport(comment.key.site) && !canDeleteOwn
+                    if let post, canModerate || canDeleteOwn || canReport {
                         Menu {
-                            ModerationCommentMenuSection(comment: comment, post: post)
+                            if canDeleteOwn {
+                                Button(role: .destructive) {
+                                    model.postActions.confirmDeleteComment = (comment, post)
+                                } label: {
+                                    Label(L10n.t("post.delete"), systemImage: "trash")
+                                }
+                            }
+                            if canReport {
+                                Button(role: .destructive) {
+                                    model.postActions.reporting = ReportRequest(
+                                        site: comment.key.site,
+                                        targetType: post.kind == .article ? .blogComment : .teswirComment,
+                                        targetID: comment.key.id,
+                                        label: comment.text.isEmpty ? "@\(comment.author.username)" : comment.text
+                                    )
+                                } label: {
+                                    Label(L10n.t("report.action"), systemImage: "flag")
+                                }
+                            }
+                            if canModerate {
+                                ModerationCommentMenuSection(comment: comment, post: post)
+                            }
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(Theme.Fonts.footnoteSemibold)
                                 .foregroundStyle(Theme.muted)
-                                .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch, alignment: .trailing)
+                                .frame(minWidth: 32, minHeight: 22, alignment: .trailing)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
@@ -318,23 +355,39 @@ struct CommentRow: View {
                     }
                 }
                 if let to = comment.replyToUsername {
-                    Text(L10n.f("comment.replyTo", to)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
+                    Text(L10n.f("comment.replyTo", to)).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
                 }
                 if !comment.text.isEmpty {
                     RichText(comment.text, site: comment.key.site)
-                        .font(Theme.Fonts.body)
-                        .lineSpacing(2)
+                        .font(Theme.Fonts.feedBody)
+                        .lineSpacing(1.5)
                         .foregroundStyle(Theme.body)
                 }
-                if !comment.images.isEmpty { ImageGrid(images: comment.images) }
-                HStack(spacing: 14) {
-                    if let likes = comment.likeCount { Label("\(likes)", systemImage: "heart") }
+                if !comment.images.isEmpty { ImageGrid(images: comment.images, compact: true).padding(.top, 3) }
+                HStack(spacing: 12) {
+                    if let post, model.postActions.caps(comment.key.site)?.commentLikes == true {
+                        let likeState = model.postActions.commentLikeState(comment)
+                        Button {
+                            Haptics.light()
+                            Task { await model.postActions.toggleCommentLike(comment, on: post) }
+                        } label: {
+                            Label("\(max(0, likeState.likeCount ?? 0))",
+                                  systemImage: likeState.liked ? "heart.fill" : "heart")
+                                .foregroundStyle(likeState.liked ? Theme.like : Theme.muted)
+                                .frame(minWidth: 36, minHeight: Theme.Metrics.compactActionHeight, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L10n.t(likeState.liked ? "action.unlike" : "action.like"))
+                    } else if let likes = comment.likeCount {
+                        Label("\(likes)", systemImage: "heart")
+                    }
                     if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
                     if let onReply {
                         Button(L10n.t("reply.action"), action: onReply)
-                            .font(Theme.Fonts.footnoteSemibold)
+                            .font(Theme.Fonts.captionSemibold)
                             .foregroundStyle(Theme.accent)
-                            .frame(minHeight: Theme.Metrics.minTouch)
+                            .frame(minHeight: Theme.Metrics.compactActionHeight)
                             .contentShape(Rectangle())
                             .buttonStyle(.borderless)
                     }
@@ -345,7 +398,7 @@ struct CommentRow: View {
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .modifier(CommentModerationContextMenu(comment: comment, post: post, enabled: canModerate))
     }
 }
@@ -416,6 +469,7 @@ struct ArticleReaderView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(shown.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
+                                if shown.author.isVerified == true { VerifiedBadge() }
                                 SourceBadge(site: shown.key.site)
                             }
                             Text(metaLine(shown)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
@@ -476,7 +530,8 @@ struct ArticleReaderView: View {
                 ShareLink(item: shown.webURL) { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(L10n.t("action.share"))
             }
-            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.moderation.canModerate(shown) {
+            if model.postActions.canEdit(shown) || model.postActions.canDelete(shown) || model.postActions.canQuote(shown)
+                || model.postActions.canReport(shown.key.site) || model.moderation.canModerate(shown) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { PostMenuItems(item: shown) } label: { Image(systemName: "ellipsis.circle") }
                         .accessibilityLabel(L10n.t("post.more"))

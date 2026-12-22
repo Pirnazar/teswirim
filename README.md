@@ -1,14 +1,17 @@
 # Teswirim — iOS-клиент для makalam.com и teswirler.com
 
 Нативное приложение на SwiftUI (iOS 17+). Основной язык интерфейса — туркменский, дополнительный — русский
-(`Teswirim/Resources/Localizable.xcstrings`, 97 строк, `developmentRegion = tk`).
-Внешний вид повторяет makalam.com: палитра `--mk-*` из CSS сайта (светлая и тёмная тема), плоские строки
-с тонкими разделителями, аватары 36 pt, серые метаданные, синий акцент, «таблетки» фильтров, ридер
-с обложкой на всю ширину и крупным заголовком. Логотипы сайтов не копировались, иконка приложения своя.
+(`Teswirim/Resources/Localizable.xcstrings`, 303 ключа, `developmentRegion = tk`).
+Дизайн построен по Apple HIG: семантические системные поверхности iOS (светлая, тёмная тема и Increase Contrast),
+брендовый акцент Caspian Teal-Blue, раздельные неколлидирующие цвета источников (`Makalam` / `Teswirler`),
+полная поддержка **Dynamic Type** со связкой шрифтов **SF Pro** (UI и Pikirler) + **New York serif** (карточки и ридер статей),
+компактные карточки ленты и нативные жесты (свайп для закладок, прочтения уведомлений и удаления чатов).
+Логотипы сайтов не копировались, иконка приложения своя.
 
-Четыре вкладки **Pikirler**, **Makalalar**, **Hatlar**, **Gözleg**. У каждой вкладки свой `NavigationStack`. Редактор публикации открывается отдельным экраном из кнопки на панели инструментов.
-Путь навигации и позиция прокрутки (`scrollPosition(id:)`) хранятся в `TabRouter` внутри `AppModel`,
-поэтому переключение вкладок их не сбрасывает.
+Четыре вкладки: **Pikirler**, **Makalalar**, **Hatlar**, **Gözleg**. У каждой вкладки свой `NavigationStack`,
+сохраняемый в `TabRouter` внутри `AppModel`, поэтому переключение вкладок не сбрасывает стек навигации и позицию
+прокрутки. Редактор публикации (`ComposeScreen`) открывается модальным экраном из кнопки на панели инструментов
+(с индикатором сохранённого черновика).
 
 ## Сборка
 
@@ -55,7 +58,7 @@ workflow собирает архив, сверяет bundle ID, версию и 
 не зависят от UIKit. `Package.swift` собирает их отдельно:
 
 ```powershell
-Tools\swift-win.cmd test --build-system native          # 25 unit-тестов
+Tools\swift-win.cmd test --build-system native          # 119 unit-тестов
 Tools\swift-win.cmd run --build-system native LiveCheck  # живые анонимные запросы к обоим сайтам
 ```
 
@@ -67,26 +70,33 @@ Tools\swift-win.cmd run --build-system native LiveCheck  # живые анони
 
 | Папка | Что внутри |
 | --- | --- |
-| `Teswirim/Core` | `Models` (всё адресуется парой «сайт + ID»), `FeedMerger` и `FeedController` (слияние лент), `TurboStream`, `HTMLBlocks`, `HTTP` (отдельный `URLSession` и cookie-jar на каждый сайт), `SecretStore`, `Coordinators` (черновики, публикация, отправка в чат), `FeedSnapshotStore` (копия ленты для мгновенного запуска), `Activity` (уведомления: модель и `ActivityPlanner`) |
-| `Teswirim/API` | `TeswirlerClient`, `MakalamClient`: два независимых клиента и две независимые сессии |
+| `Teswirim/Core` | `Models` (всё адресуется парой «сайт + ID»), `FeedMerger` и `FeedController` (слияние лент), `TurboStream`, `HTMLBlocks`, `HTTP` (отдельный `URLSession` и cookie-jar на каждый сайт), `SecretStore`, `Coordinators` (черновики, публикация, отправка в чат), `FeedSnapshotStore` (копия ленты для мгновенного запуска), `Activity` (уведомления и `ActivityPlanner`), `Moderation`, `NotificationRouting`, `Social`, `RichContent`, `Replies`, `Realtime` |
+| `Teswirim/API` | `SiteClient`, `TeswirlerClient`, `MakalamClient` (веб-транспорт по умолчанию) и `MakalamRESTClient` (opt-in REST `/api/*`): независимые клиенты и сессии |
 | `Teswirim/Platform` | `KeychainStore`: токены и cookie, по одному элементу Keychain на сайт |
-| `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны, тема, `AppModel`, `RemoteImage` (кэш картинок), `NotificationService` (проверки и локальные уведомления) |
-| `Config` | `App.xcconfig` (версия, bundle ID), `Teswirim-Info.plist` (фоновое обновление) |
-| `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM); фикстуры — реальные анонимные ответы сайтов от 22.11.2026 |
+| `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны (`FeedScreen`, `DetailViews`, `SocialSheets`, `ModerationSheet`, `TopicScreen`, `ChatsScreen`, `ChatView`, `ProfileView`, `SearchScreen`, `NotificationsScreen`, `AccountViews`, `ComposeScreen`), дизайн-система `Theme`, `AppModel`, `RemoteImage`, `NotificationService` |
+| `Config` | `App.xcconfig` (версия, bundle ID, флаг `MAKALAM_REST_ENABLED`), `Teswirim-Info.plist` (фоновое обновление) |
+| `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM — 119 тестов); фикстуры — реальные анонимные ответы сайтов |
 | `Tools` | `LiveCheck` (живая проверка чтения), `probe_auth.py` (проверка API с входом, запускаете вы сами), `swift-win.cmd` |
 
-## Как устроены сайты (исследовано 22.11.2026)
+## Как устроены сайты (обновлено 22.12.2026)
 
-**Teswirler**: REST API на NestJS (`https://api.teswirler.com`, ответы в обёртке `{"data": …}`).
+**Teswirler**: REST API на NestJS (`https://api.teswirler.com`, ответы в обёртке `{"data": …}`). Проверено живыми
+запросами и по официальному мобильному клиенту (`com.teswirler.teswirler`, Flutter + Dio).
 - `GET /pikirler?sort=latest&take≤50&cursor=…` и `GET /blogs?sort=latest&cursor=…` дают хронологические
   ленты с курсором `(createdAt|publishedAt, id)`. Без `sort=latest` лента сортируется по лайкам.
-- Тип материала определяется эндпоинтом: `/pikirler` — короткие посты, `/blogs` — статьи (HTML в `body`).
-- Авторизация: `POST /auth/login {identifier, password}` с `X-Auth-Transport: cookie` → `accessToken`
-  плюс refresh в httpOnly-cookie, `POST /auth/refresh`. Так же работает Telegram-бот
-  (`D:\Projects\Teswirler\bot\bot.py`).
-- Google-вход — серверный redirect-flow сайта (`/auth/google` → Google → `api…/auth/google/callback` →
-  `teswirler.com/auth/callback`, см. `bot/docs/google-login.md`). Сессия остаётся в cookie браузера,
-  и передать её нативному приложению нечем.
+- Тип материала определяется эндпоинтом: `/pikirler` — короткие посты (с поддержкой цитат `quoted`, репостов,
+  опросов, видео, `editedAt` и галочек `isVerified`), `/blogs` — статьи (HTML в `body`).
+- Авторизация: `POST /auth/login {identifier, password, returnTokens: true}` и `POST /auth/refresh` возвращают
+  `accessToken` и одноразовый `refreshToken` напрямую в JSON (с сохранением cookie-совместимости).
+- Нативный вход через Google: сервер поддерживает `POST /auth/google/token {idToken, returnTokens: true}`
+  (реализовано в `TeswirlerClient.signInWithGoogle(idToken:)`; для UI в Xcode нужен Google OAuth Client ID).
+- Мобильные возможности API: репосты (`POST|DELETE /pikirler/{id}/repost`), цитаты (`POST /pikirler` с `quotedId`),
+  правка пикиров (`PATCH /pikirler/{id}`), лайки и удаление комментариев (`/pikirler/{id}/comments/{cid}/like`,
+  `/blogs/comments/{cid}/like`), лёгкий `/conversations/unread-count` и `DELETE /conversations/{id}`,
+  темы (`/topics`, `/blogs?topic=`, `/topics/{slug}/follow`), выделенный `/pikirler/hashtag/{tag}`,
+  онлайн-пользователи (`/users/online`), закладки и лайки (`/me/saved/*`, `/me/liked/*`), списки подписчиков
+  (`/users/{u}/followers|following`), личный блок/мьют/жалобы (`/users/{u}/block|mute`, `/me/relations`, `/reports`),
+  push-токены (`POST|DELETE /notifications/push-token`) и модерация (`/admin/*`, `/moderation/rules`).
 
 **Makalam**: веб-клиент работает через React Router (SSR) поверх Django. Данные страниц отдают
 route-loaders по адресам `*.data` в формате turbo-stream; для него в приложении написан свой декодер.
@@ -121,13 +131,13 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Пост и ответы | ✅ `GET /pikirler/{id}`, `/comments` (skip/take) | ✅ `{path}.data`, догрузка `/posts/list?source=replies` 🔎 | Включено |
 | Профиль | ✅ `GET /users/{username}` (без входа; e-mail и дата рождения в ответе есть, приложение их не читает) | ✅ `GET /@{user}/_.data`: `profile`, `privacy`, первая страница | Включено |
 | Посты профиля | ✅ `/pikirler/user/{u}`, `/blogs/user/{u}`, `{items, hasMore}`, страницы через `skip` | ✅ `?tab=replies` или `reposts`, дальше `/feed/page/?source&username&cursor` | Вкладки: Teswirler — посты, статьи; Makalam — посты, ответы, репосты |
-| Репосты | ⛔ на сайте нет | ✅ во вкладке профиля: `reposted_by`, `reposted_date` | Строка «↻ Имя repost etdi» над постом |
+| Репосты и цитаты | ✅ `POST/DELETE /pikirler/{id}/repost`, `quoted` / `quotedId` (живьём подтверждены `isRepostedByMe`, `quoted`, `quotesCount`) | ✅ во вкладке профиля: `reposted_by`, `reposted_date`, `quote` | Меню «Репост / Цитировать» (`QuotePostSheet`), строка «↻ Имя repost etdi» и карточка цитаты |
 | Видео | ✅ `images[{type: VIDEO}]`, mp4 | ⛔ в ленте не встречалось | Кадр-превью, плеер на весь экран |
-| Опросы | ✅ `poll{options[{text, votesCount}], totalVotes}` | 🔎 `poll{options[{text, percent, is_winner}], total_votes, ends_at}` | Результаты, без голосования |
-| Цитаты, ссылки, матчи | — | ✅ `quote`, 🔎 `link_preview{url, domain, title, image}`, ✅ `match` | Карточки под постом |
-| Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер |
-| Вход по логину и паролю | ☑️ `/auth/login`, `/auth/refresh`, `/auth/me` | ✅ форма и токен `/login/_.data`, 🔎 ответ action | Включено на обоих |
-| Вход через Google | ⛔ нет обмена кода для приложений | ⛔ то же | Показано понятное состояние |
+| Опросы | ✅ `poll{options[{text, votesCount}], totalVotes}` + `POST .../poll/vote` | 🔎 `poll{options[{text, percent, is_winner}], total_votes, ends_at}` + `intent: vote` | Голосование по нажатию и полосы результатов |
+| Цитаты, ссылки, матчи | ✅ `quoted` в `/pikirler` | ✅ `quote`, 🔎 `link_preview{url, domain, title, image}`, ✅ `match` | Компактные карточки под постом |
+| Статья и комментарии | ✅ `GET /blogs/{slug}`, `GET /blogs/{id}/comments` | ✅ `{article.path}_.data` (обсуждение вложено) | Включено, нативный ридер с New York serif |
+| Вход по логину и паролю | ☑️ `/auth/login` (`returnTokens: true`), `/auth/refresh`, `/auth/me` | ✅ форма и токен `/login/_.data`, 🔎 ответ action | Включено на обоих |
+| Вход через Google | ✅ `POST /auth/google/token` (`idToken`) реализован в клиенте | ⛔ нет обмена кода для приложений | В клиенте Teswirler готово (UI ждёт iOS OAuth Client ID) |
 | Публикация pikir | 🔎 `POST /pikirler {content, images, poll, mentionedUserIds}` | 🔎 `POST /posts/action {intent: create, key, parent: null, posts}`: тело как у `Ut()` в композере сайта | Включено на обоих* |
 | Фото в pikir | 🔎 `POST /uploads?folder=teswirs`, до 4 файлов, ≤ 5 МБ | 🔎 `POST /posts/upload` (multipart `upload` → 201 `{id}`, 503 → повтор), до 6 файлов, ≤ 10 МБ | Включено на обоих |
 | Ответ на пост и на ответ | 🔎 `POST /pikirler/{id}/comments` или `/blogs/{id}/comments {content, image, parentCommentId, mentionedUserIds}` (401 без входа) | 🔎 тот же `POST /posts/action`, `parent` = id поста или ответа; у статьи — id её поста | Включено на обоих |
@@ -146,24 +156,26 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
 | Удаление своего сообщения | 🔎 `DELETE /conversations/{id}/messages/{messageId}` | 🔎 `DELETE /chat-api/conversations/{id}/messages/{seq}` | В меню сообщения, с подтверждением |
 | Реакции | 🔎 `PUT …/messages/{id}/reaction {emoji}`, набор 👍❤️😂😮😢🙏 | 🔎 `POST …/messages/{seq}/reactions {emoji, on}` → `{reactions}` | Ряд в меню сообщения, нажатие на реакцию снимает её |
 | «Печатает…» | ⛔ на сайте нет (в коде чата нет ни одного `typing`) | 🔎 Centrifugo `wss://makalam.com/connection/websocket`: токен `POST /chat-api/realtime/token`, канал `typing:{id}` с токеном `POST …/typing-token`, публикация `{t: 1}` | Строка в шапке чата |
-| Непрочитанные | 🔎 `isUnread` / `lastMessage` | 🔎 `unread_count`, `has_unread` | Показываются, если пришли |
-| Отметка о прочтении | 🔎 `POST /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
-| Список уведомлений | ☑️ `GET /notifications?skip&take` (бот), `GET /notifications/unread-count` ✅ существует (401 без входа) | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` в root-loader | Локальные уведомления, см. ниже |
-| Лайк | 🔎 `POST/DELETE /pikirler/{id}/like` (и `/blogs/…`) | 🔎 `/posts/action {intent: like, id, value}` → `{is_liked, like_count}` | ♥ под постом |
-| Репост | ⛔ на сайте нет | 🔎 `/posts/action {intent: repost, id, value}` → `{is_reposted, repost_count}` | ↻ под постом |
-| Закладки | 🔎 `POST/DELETE /pikirler/{id}/save` (и `/blogs/…`) | ⛔ на сайте нет | 🔖 под постом |
+| Удаление чата и непрочитанные | ✅ `DELETE /conversations/{id}`, `GET /conversations/unread-count` | 🔎 `unread_count`, `has_unread` | Свайп для удаления чата, быстрый счётчик |
+| Отметка о прочтении | 🔎 `PATCH /conversations/{id}/read` | 🔎 `POST …/read {seq}` | Вызывается при открытии чата |
+| Список уведомлений | ☑️ `GET /notifications?skip&take`, `GET /notifications/unread-count` | 🔎 `/notifications/page/?filter&cursor`, счётчики `unreadCount`, `chatUnread` | Локальные уведомления и экран уведомлений |
+| Лайк поста и комментария | ✅ `POST/DELETE /pikirler|blogs/{id}/like`, `/pikirler/{id}/comments/{cid}/like`, `/blogs/comments/{cid}/like` | 🔎 `/posts/action {intent: like, id, value}` | ♥ под постом и комментариями |
+| Репост и цитата | ✅ `POST/DELETE /pikirler/{id}/repost`, `POST /pikirler {quotedId}` | 🔎 `/posts/action {intent: repost, id, value}` | ↻ под постом (на Teswirler — меню с цитированием) |
+| Закладки | ✅ `POST/DELETE /pikirler|blogs/{id}/save`, `GET /me/saved/pikirler|blogs` | 🔎 в `MakalamRESTClient`: `/api/posts/{id}/save/`, `/api/posts/saved/` | 🔖 под постом, свайп в ленте, экран «Belliklerim» |
 | Голос в опросе | 🔎 `POST /pikirler/{id}/poll/vote {optionId}` | 🔎 `/posts/action {intent: vote, id, option}` | Нажатие на вариант |
-| Правка своего поста | ⛔ у pikir нет (есть только у блогов) | 🔎 `/posts/action {intent: edit, id, content, image_alts, link_card_off}` | Меню поста |
-| Удаление своего поста | 🔎 `DELETE /pikirler/{id}` (и `/blogs/{id}`) | 🔎 `/posts/action {intent: delete, id}` | Меню поста, с подтверждением |
-| Подписка | 🔎 `POST/DELETE /users/{username}/follow`, `isFollowedByMe` | 🔎 `POST /accounts/follow/` (`username`, `follow`, `was`), `follow_state` | Кнопка в профиле |
-| Поиск | ✅ `/search/users`, `/search/pikirler`, `/search/blogs` (`q, skip, take`) | ✅ `/search/` (загрузчик) → `/social/page?source=search&tab&q&cursor` | Лупа в шапке лент |
-| Страница тега | ✅ `/pikirler?hashtag=&sort=latest&cursor` | ✅ `/tags/{tag}/` (загрузчик) → `/social/page?source=tag&tag&tab&cursor` | По нажатию на #тег |
+| Правка своего поста | ✅ `PATCH /pikirler/{id} {content}` (`editedAt`) | 🔎 `/posts/action {intent: edit, id, content, image_alts, link_card_off}` | Меню поста (`EditPostSheet`) |
+| Удаление поста и комментария | ✅ `DELETE /pikirler|blogs/{id}`, `DELETE /pikirler/{id}/comments/{cid}`, `/blogs/comments/{cid}` | 🔎 `/posts/action {intent: delete, id}` | Меню поста/комментария, с подтверждением |
+| Подписка и списки | ✅ `POST/DELETE /users/{u}/follow`, `GET /users/{u}/followers|following` | 🔎 `POST /accounts/follow/` | Кнопка и кликабельные счётчики в профиле (`FollowListSheet`) |
+| Поиск, темы и онлайн | ✅ `/search/users|pikirler|blogs|topics`, `/topics`, `/blogs?topic=`, `/users/online` | ✅ `/search/` → `/social/page?source=search` | Вкладка «Gözleg» (`.searchable`, «Häzir onlaýn», «Mowzuklar») |
+| Страница тега | ✅ `GET /pikirler/hashtag/{tag}?skip&take` | ✅ `/tags/{tag}/` → `/social/page?source=tag` | По нажатию на #тег |
+| Безопасность и жалобы | ✅ `POST/DELETE /users/{u}/block|mute`, `GET /me/relations`, `POST /reports` | ⛔ | Меню профиля/поста/комментария (`ReportSheet`) |
+| Модерация (MODERATOR/ADMIN) | ✅ `/moderation/rules`, `/admin/*` (скрыть/восстановить/удалить/рекомендовать/блок) | ⛔ | Автоматически видна для ролей модератора/админа |
 | Заявки на переписку | ⛔ | 🔎 `folder=requests`, `POST …/accept`, `…/decline` | Плашка в чате |
 | Новый диалог | 🔎 `/search/users` + `POST /conversations/with/{userId}` | 🔎 `GET /chat-api/people?q` + `POST /chat-api/conversations {username}` | Кнопка в «Hatlar» |
 | Голосовые сообщения | ⛔ | 🔎 вложение `kind: voice`, `duration_ms` | Проигрыватель в пузыре |
-| Мгновенные сообщения | ⛔ socket.io (в приложении — опрос раз в 5 с) | 🔎 Centrifugo, личный канал `chat:user#{id}` | Чат обновляется сразу, опрос раз в 20 с |
-| Страница уведомлений | ☑️ `GET /notifications?skip&take`, 🔎 `POST /notifications/{id}/read`, `POST /notifications/read-all` (401 без входа) | 🔎 загрузчик `/notifications/` → `inbox.page{results, next}`, `/notifications/page/?filter=all&cursor`, `POST /notifications/act/` (`intent=read` / `read-all`) | Колокольчик в шапке лент |
-| Push на устройство | ⛔ `POST /notifications/push-token {token, platform}` есть, но веб-клиент шлёт только `platform: "WEB"` (веб-push браузера); для iOS нужен APNs на их сервере | ⛔ только Web Push для браузера (`/notifications/push/`, VAPID) | Нет; вместо него проверки из приложения |
+| Мгновенные сообщения | ⛔ в официальном клиенте тоже polling (`PollingController`), в приложении опрос раз в 5 с | 🔎 Centrifugo, личный канал `chat:user#{id}` | Чат Makalam обновляется сразу, опрос раз в 20 с |
+| Страница уведомлений | ☑️ `GET /notifications?skip&take`, `PATCH /notifications/{id}/read`, `/read-all` | 🔎 загрузчик `/notifications/`, `POST /notifications/act/` | Колокольчик в шапке лент + свайп «Прочитано» |
+| Push на устройство | ✅ `POST|DELETE /notifications/push-token {token, platform}` реализованы в клиенте (нужен APNs/FCM мост на сервере и capability в Xcode) | ⛔ только Web Push для браузера (`/notifications/push/`, VAPID) | Пока работают локальные уведомления из фоновых проверок |
 
 \* Публикация в Teswirler использует тот же REST API и тот же токен, что и подтверждённые ботом эндпоинты.
 Сам вызов `POST /pikirler` с тестовым аккаунтом ещё не выполнялся, см. «Что осталось проверить».
@@ -194,13 +206,12 @@ route-loaders по адресам `*.data` в формате turbo-stream; дл�
    с одноразовым кодом, который приложение обменивает на токены.
 
 **Teswirler**
-1. Обмен одноразового кода на сессию после Google-входа для нативного клиента. Это та же схема, что
-   предложена в `bot/docs/google-login.md`: страница подтверждения на сайте → код → обмен server-to-server
-   или через приложение с PKCE.
-2. Идемпотентность `POST /pikirler` и `POST /conversations/{id}/messages` (заголовок `Idempotency-Key` или
+1. Идемпотентность `POST /pikirler` и `POST /conversations/{id}/messages` (заголовок `Idempotency-Key` или
    поле `clientId`). Сейчас после потерянного ответа приложение ищет пост в профиле, а для сообщения
    перечитывает историю. Без ключа повтор может создать дубль, поэтому автоматически он не делается.
-3. Опубликованное ограничение длины pikir, например в ответе `/auth/me` или в конфиге.
+2. Опубликованное ограничение длины pikir, например в ответе `/auth/me` или в конфиге.
+3. iOS OAuth Client ID для уже существующего `POST /auth/google/token` и серверный APNs/FCM мост для уже
+   существующего `POST /notifications/push-token`.
 
 **Оба сайта: настоящие push-уведомления.** Сейчас ни один сайт не умеет отправлять push в iOS-приложение.
 Нужны:
@@ -313,16 +324,18 @@ Teswirim, поэтому в обычных сборках выбран дейс�
   прочитано. Источник для Teswirler — `isRead` и `lastReadAt` собеседника, для Makalam — `peer_read_seq`. Прочитанное
   не возвращается в «отправлено». Открытый чат обновляется каждые 5 секунд (у сайтов нет канала реального
   времени для приложения), и новые входящие сразу отмечаются прочитанными на сайте.
-- **Действия с постами.** Под постом есть ♥, ↻ (Makalam) и 🔖 (Teswirler). Действие показывается сразу, ответ
-  сайта его уточняет, при отказе оно откатывается с сообщением. Состояние одно для всех экранов (`PostActions`):
-  лайк в ленте виден и в посте, и в профиле. Публичные запросы Teswirler при входе идут с токеном, поэтому
-  `isLikedByMe` и `isSavedByMe` — ваши. В опросе варианты нажимаются, пока вы не проголосовали. Правка (Makalam)
-  и удаление своих постов — в меню поста и на экране поста. В профиле есть кнопка «Yzarla / Yzarlaýarsyňyz /
-  Haýyş iberildi». Без входа любое действие предлагает войти на сайт этого поста.
-- **Поиск и теги.** Лупа рядом с колокольчиком открывает поиск по обоим сайтам сразу: люди, посты или статьи с
-  фильтром по сайту, поиск идёт по мере набора, каждый сайт листается сам. #теги в текстах и ссылки
-  `makalam.com/tags/…` и `teswirler.com/hashtag/…` открывают страницу тега с постами обоих сайтов. Тег, которого
-  на одном сайте нет, там просто пуст.
+- **Действия с постами и комментариями.** Под постом есть ♥, ↻ (на Teswirler — меню «Репост / Цитировать» с
+  `QuotePostSheet`) и 🔖 (плюс свайп для закладок в ленте и экран «Belliklerim» в меню аккаунтов). Действие
+  показывается сразу, ответ сайта его уточняет, при отказе откатывается с сообщением. Состояние одно для всех
+  экранов (`PostActions`): лайк в ленте виден и в посте, и в профиле. Поддерживаются правка (`EditPostSheet`) и
+  удаление своих постов на обоих сайтах, лайки и удаление своих комментариев на Teswirler, жалобы (`ReportSheet`),
+  личный блок/мьют, верифицированные галочки (`VerifiedBadge`), метка «Üýtgedilen» и модераторские меню Teswirler.
+  В профиле есть кнопка подписки и кликабельные счётчики подписчиков/подписок (`FollowListSheet`). Без входа любое
+  действие предлагает войти на сайт этого поста.
+- **Поиск, темы и теги.** Отдельная вкладка **Gözleg** использует нативный `.searchable` + `.searchScopes` для
+  поиска по обоим сайтам сразу (люди, посты, статьи) с фильтром по сайту. Пока запрос пуст, показывается лента
+  «Häzir onlaýn» (`OnlineUsersStrip`) и сетка тем «Mowzuklar» (`TopicsSection` → `TopicScreen` с подпиской на тему).
+  #теги в текстах и ссылки `makalam.com/tags/…` и `teswirler.com/hashtag/…` открывают страницу тега с постами обоих сайтов.
 - **Чат: заявки, новый диалог, голосовые, мгновенные сообщения.** Заявки Makalam помечены «Haýyş», в чате есть
   «Kabul et / Ret et». Кнопка ✎ в «Hatlar» ищет людей на выбранном сайте и открывает диалог. Голосовые сообщения
   Makalam проигрываются в пузыре. Открытый чат Makalam подписан на личный канал реального времени и обновляется
@@ -375,14 +388,16 @@ Teswirim, поэтому в обычных сборках выбран дейс�
   в Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), отдельно для каждого сайта. Публичные
   ленты работают без входа. Моковых данных в приложении нет: фейковые клиенты есть только в тестах.
 
-## Проверки, которые реально выполнены (Windows 11, Swift 6.4, 22.11.2026)
+## Проверки, которые реально выполнены (Windows 11, Swift 6.4, обновлено 22.12.2026)
 
 | Проверка | Как | Результат |
 | --- | --- | --- |
-| Анонимные API обоих сайтов | curl + разбор JS веб-клиентов | Эндпоинты и поля из таблицы выше |
-| Синтаксис всех 45 Swift-файлов | `swiftc -parse` | OK |
+| Анонимные API обоих сайтов | Живые запросы + разбор клиентов сайтов | Эндпоинты и поля из таблицы выше |
+| Синтаксис всех SwiftUI/App/Platform файлов | `swiftc -parse` | OK (0 ошибок) |
 | Сборка ядра | `swift build --build-system native` | OK |
-| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **81/81 пройдено** |
+| Unit-тесты | `Tools\swift-win.cmd test --build-system native` | **119/119 пройдено** (0 предупреждений) |
+| — новые функции Teswirler | `TeswirlerNewFeaturesTests`: репосты, цитаты (`quotedId`), `PATCH /pikirler/{id}`, лайки/удаление комментариев по раздельным маршрутам, `/conversations/unread-count`, `DELETE /conversations/{id}`, темы, онлайн, закладки, блок/мьют/жалобы, `/auth/google/token`, `/notifications/push-token`, `isVerified`, `editedAt` | ✅ |
+| — модерация и роутинг уведомлений | `ModerationTests`, `NotificationTapTests`, `MakalamRESTClientTests`, `SessionRefreshTests` | ✅ |
 | — смешанная пагинация | `testMixedPaginationNeverSkipsFresherPosts`: 5 против 20 на страницу, разная плотность; на каждом шаге видимая лента — точный префикс истинного порядка | ✅ |
 | — одинаковые ID с разных сайтов | `testSameIDOnBothSitesStaysTwoItemsAndDuplicatesCollapse`, `testConversationMappingKeepsSitesApart`, `testReplyGoesToTheConversationOfItsOwnSite` | ✅ |
 | — сбой одного источника | `testOneSourceDownShowsTheOtherAndRetryMergesIn` | ✅ |
@@ -407,12 +422,12 @@ Teswirim, поэтому в обычных сборках выбран дейс�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 81 тест внутри app-хоста.
+2. `xcodebuild … test`: те же 119 тестов внутри app-хоста (запускаются автоматически в GitHub Actions).
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
    - открыть пост и статью обоих сайтов, проверить ссылки, картинки и «Paýlaş» (каноническая ссылка);
-   - во вкладке Ýaz начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться;
+   - в модальном экране публикации (`ComposeScreen`) начать текст для Makalam и Teswirler, перезапустить приложение: черновики должны остаться;
    - прокрутка: быстро пролистать вниз на 5+ страниц и резко вернуться к самому верху, потянуть для обновления.
      Рывков быть не должно; при появлении «Ýene N ýazgy» нажать её: список наверху, посты на местах;
    - профили: нажать на аватар, имя, @упоминание; во вкладке «Repostlar» профиля Makalam (например `@festus`)
@@ -436,8 +451,7 @@ Teswirim, поэтому в обычных сборках выбран дейс�
      сайте, что всё на месте, а «ответ на ответ» висит под нужным ответом;
    - чат: отправка фото, ответ на сообщение, «Gaýtala» после отключения сети.
    Если что-то не сработает, сохранить текст ошибки: приложение показывает `detail` из ответа сайта.
-6. Доступность: VoiceOver на карточках и Dynamic Type (тексты заданы фиксированным кеглем, как на makalam.com;
-   при необходимости перевести на `relativeTo:`).
+6. Доступность и визуальная проверка: VoiceOver на карточках, Dynamic Type (вплоть до AX3), Dark Mode, Increase Contrast, компактные карточки ленты (`PostRow`/`ArticleRow`), New York serif в `Makalalar`, экран закладок «Belliklerim» и обзор «Häzir onlaýn» / «Mowzuklar» во вкладке «Gözleg».
 
 ## Безопасность локальных файлов
 

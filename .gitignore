@@ -16,6 +16,8 @@ Config/Local.xcconfig
 *.xcarchive/
 *.xcresult/
 *.ipa
+*.apk
+*.apks
 
 # SwiftPM (Windows/Linux core checks)
 .build/
