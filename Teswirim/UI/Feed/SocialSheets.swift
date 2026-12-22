@@ -105,7 +105,7 @@ struct QuotePostSheet: View {
             .onChange(of: picker) { _, items in
                 guard !items.isEmpty else { return }
                 Task {
-                    let result = await PhotoImport.files(items, maxImageBytes: caps?.maxImageBytes, videos: false)
+                    let result = await PhotoImport.files(items, maxImageBytes: caps?.maxImageBytes, videos: false, maxVideoBytes: nil)
                     photos = Array((photos + result.files.map(\.data)).prefix(maxPhotos))
                     importError = result.error
                     picker = []

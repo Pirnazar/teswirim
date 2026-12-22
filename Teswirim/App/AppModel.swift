@@ -85,10 +85,10 @@ final class AppModel {
         chats = ChatsStore(clients: clients)
         notificationList = NotificationsStore(clients: clients)
         postActions = PostActions(clients: clients)
+        moderation = ModerationStore(clients: clients)
         postActions.accounts = { [unowned self] in self.accounts }
         postActions.signInSite = { [unowned self] site in self.loginSite = site }
         postActions.onQuotedPublished = { [unowned self] created in self.showPublished(created) }
-        moderation = ModerationStore(clients: clients)
         moderation.accounts = { [unowned self] in self.accounts }
         moderation.onAccountUpdated = { [unowned self] site, account in
             self.accounts[site] = account
