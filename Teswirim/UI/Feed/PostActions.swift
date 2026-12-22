@@ -1,9 +1,16 @@
 import SwiftUI
 import Observation
 
-/// Likes, reposts, bookmarks, poll votes, edits and deletions, shared by every screen that shows a post:
-/// a change made in the feed is visible in the post screen and the profile, and the other way round.
-/// Each action shows at once and is rolled back with a message if the site refuses it.
+struct ReportRequest: Identifiable {
+    let id = UUID()
+    let site: Site
+    let targetType: ReportTarget
+    let targetID: String
+    let label: String
+}
+
+/// Likes, reposts, bookmarks, poll votes, edits, quotes, comment actions, safety and deletions,
+/// shared by every screen that shows a post or profile.
 @MainActor
 @Observable
 final class PostActions {
@@ -15,12 +22,22 @@ final class PostActions {
     private(set) var removed: Set<ItemKey> = []
     private(set) var edited: [ItemKey: FeedItem] = [:]
     private(set) var follows: [String: FollowState] = [:]
+    private(set) var commentLikes: [ItemKey: CommentLikeState] = [:]
+    private(set) var deletedComments: Set<ItemKey> = []
+    private(set) var blockedUsers: Set<String> = []
+    private(set) var mutedUsers: Set<String> = []
     /// Last failure, shown as an alert by the root view.
     var error: String?
-    /// Post waiting for the delete confirmation / being edited (presented by the root view).
+    /// Brief success confirmation (e.g. report sent).
+    var notice: String?
+    /// Post waiting for the delete confirmation / being edited / being quoted (presented by the root view).
     var confirmDelete: FeedItem?
+    var confirmDeleteComment: (Comment, FeedItem)?
     var editing: FeedItem?
+    var quoting: FeedItem?
+    var reporting: ReportRequest?
     var signInSite: ((Site) -> Void)?
+    var onQuotedPublished: ((FeedItem) -> Void)?
 
     init(clients: [Site: SiteClient]) {
         self.clients = clients
@@ -42,6 +59,10 @@ final class PostActions {
         removed = removed.filter { $0.site != site }
         edited = edited.filter { $0.key.site != site }
         follows = follows.filter { !$0.key.hasPrefix("\(site.rawValue):") }
+        commentLikes = commentLikes.filter { $0.key.site != site }
+        deletedComments = deletedComments.filter { $0.site != site }
+        blockedUsers = blockedUsers.filter { !$0.hasPrefix("\(site.rawValue):") }
+        mutedUsers = mutedUsers.filter { !$0.hasPrefix("\(site.rawValue):") }
     }
 
     func canDelete(_ item: FeedItem) -> Bool {
@@ -50,8 +71,43 @@ final class PostActions {
     }
 
     func canEdit(_ item: FeedItem) -> Bool {
-        guard let caps = caps(item.key.site), caps.editPosts, isSignedIn(item.key.site) else { return false }
-        return item.canEdit ?? false
+        guard let caps = caps(item.key.site), caps.editPosts, let me = accounts()[item.key.site] else { return false }
+        if let explicit = item.canEdit { return explicit }
+        return item.kind == .pikir && me.username.lowercased() == item.author.username.lowercased()
+    }
+
+    func canQuote(_ item: FeedItem) -> Bool {
+        guard let caps = caps(item.key.site), caps.quotePosts, item.kind == .pikir else { return false }
+        return true
+    }
+
+    func canReport(_ site: Site) -> Bool {
+        caps(site)?.userSafety == true && isSignedIn(site)
+    }
+
+    func canDeleteComment(_ comment: Comment) -> Bool {
+        guard let caps = caps(comment.key.site), caps.deleteComments, let me = accounts()[comment.key.site] else { return false }
+        return me.username.lowercased() == comment.author.username.lowercased()
+    }
+
+    func isCommentDeleted(_ key: ItemKey) -> Bool { deletedComments.contains(key) }
+
+    func commentLikeState(_ comment: Comment) -> CommentLikeState {
+        commentLikes[comment.key] ?? CommentLikeState(liked: comment.likedByMe ?? false, likeCount: comment.likeCount)
+    }
+
+    private func userKey(_ site: Site, _ username: String) -> String {
+        "\(site.rawValue):\(username.lowercased())"
+    }
+
+    func isBlockedByMe(_ profile: Profile) -> Bool {
+        let key = userKey(profile.site, profile.username)
+        return blockedUsers.contains(key) || profile.isBlockedByMe == true
+    }
+
+    func isMutedByMe(_ profile: Profile) -> Bool {
+        let key = userKey(profile.site, profile.username)
+        return mutedUsers.contains(key) || profile.isMutedByMe == true
     }
 
     func followState(_ profile: Profile) -> FollowState? {
@@ -160,6 +216,94 @@ final class PostActions {
         } catch {
             follows[key] = before
             report(error, site: profile.site)
+        }
+    }
+
+    func quote(_ item: FeedItem, text: String, photos: [Data]) async -> Bool {
+        guard !needsSignIn(item.key.site), let client = clients[item.key.site] else { return false }
+        do {
+            let outcome = try await client.quotePost(item, text: text, photos: photos)
+            if case .published(let created) = outcome {
+                onQuotedPublished?(created)
+            }
+            return true
+        } catch {
+            report(error, site: item.key.site)
+            return false
+        }
+    }
+
+    func toggleCommentLike(_ comment: Comment, on post: FeedItem) async {
+        guard !needsSignIn(comment.key.site), let client = clients[comment.key.site] else { return }
+        let before = commentLikeState(comment)
+        let on = !before.liked
+        let nextCount = max(0, (before.likeCount ?? 0) + (on ? 1 : -1))
+        commentLikes[comment.key] = CommentLikeState(liked: on, likeCount: nextCount)
+        do {
+            let server = try await client.setCommentLike(comment, on: post, on: on)
+            commentLikes[comment.key] = CommentLikeState(liked: server.liked, likeCount: server.likeCount ?? nextCount)
+        } catch {
+            commentLikes[comment.key] = before
+            report(error, site: comment.key.site)
+        }
+    }
+
+    func deleteComment(_ comment: Comment, on post: FeedItem) async {
+        guard let client = clients[comment.key.site] else { return }
+        do {
+            try await client.deleteComment(comment, on: post)
+            deletedComments.insert(comment.key)
+        } catch {
+            report(error, site: comment.key.site)
+        }
+    }
+
+    func togglePersonalBlock(_ profile: Profile) async {
+        guard !needsSignIn(profile.site), let client = clients[profile.site] else { return }
+        let key = userKey(profile.site, profile.username)
+        let on = !isBlockedByMe(profile)
+        if on { blockedUsers.insert(key) } else { blockedUsers.remove(key) }
+        do {
+            try await client.setPersonalBlock(profile.username, on: on)
+        } catch {
+            if on { blockedUsers.remove(key) } else { blockedUsers.insert(key) }
+            report(error, site: profile.site)
+        }
+    }
+
+    func toggleMute(_ profile: Profile) async {
+        guard !needsSignIn(profile.site), let client = clients[profile.site] else { return }
+        let key = userKey(profile.site, profile.username)
+        let on = !isMutedByMe(profile)
+        if on { mutedUsers.insert(key) } else { mutedUsers.remove(key) }
+        do {
+            try await client.setUserMuted(profile.username, on: on)
+        } catch {
+            if on { mutedUsers.remove(key) } else { mutedUsers.insert(key) }
+            report(error, site: profile.site)
+        }
+    }
+
+    func loadRelations(_ site: Site) async {
+        guard isSignedIn(site), caps(site)?.userSafety == true, let client = clients[site] else { return }
+        if let rel = try? await client.userRelations() {
+            blockedUsers = blockedUsers.filter { !$0.hasPrefix("\(site.rawValue):") }
+            mutedUsers = mutedUsers.filter { !$0.hasPrefix("\(site.rawValue):") }
+            for u in rel.blockedUsernames { blockedUsers.insert(userKey(site, u)) }
+            for u in rel.mutedUsernames { mutedUsers.insert(userKey(site, u)) }
+        }
+    }
+
+    func submitReport(_ request: ReportRequest, reason: ReportReason, details: String?) async -> Bool {
+        guard !needsSignIn(request.site), let client = clients[request.site] else { return false }
+        do {
+            try await client.report(targetType: request.targetType, targetID: request.targetID,
+                                    reason: reason.rawValue, details: details)
+            notice = L10n.t("report.sent")
+            return true
+        } catch {
+            report(error, site: request.site)
+            return false
         }
     }
 

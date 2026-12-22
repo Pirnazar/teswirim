@@ -8,45 +8,53 @@ import AVFoundation
 struct ImageGrid: View {
     @Environment(AppModel.self) private var model
     let images: [MediaImage]
+    var compact: Bool = false
 
     var body: some View {
         let shown = Array(images.prefix(4))
-        let height: CGFloat = shown.count == 1 ? singleHeight(shown[0]) : (shown.count == 2 ? 160 : 130)
+        let height: CGFloat = {
+            if shown.count == 1 { return singleHeight(shown[0]) }
+            if shown.count == 2 { return compact ? 132 : 160 }
+            return compact ? 94 : 130
+        }()
         Group {
             switch shown.count {
             case 1:
                 tile(0, height: height)
             case 2:
-                HStack(spacing: 4) { tile(0, height: height); tile(1, height: height) }
+                HStack(spacing: 3) { tile(0, height: height); tile(1, height: height) }
             case 3:
-                HStack(spacing: 4) {
-                    tile(0, height: height * 2 + 4)
-                    VStack(spacing: 4) { tile(1, height: height); tile(2, height: height) }
+                HStack(spacing: 3) {
+                    tile(0, height: height * 2 + 3)
+                    VStack(spacing: 3) { tile(1, height: height); tile(2, height: height) }
                 }
             default:
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) { tile(0, height: height); tile(1, height: height) }
-                    HStack(spacing: 4) { tile(2, height: height); tile(3, height: height) }
+                VStack(spacing: 3) {
+                    HStack(spacing: 3) { tile(0, height: height); tile(1, height: height) }
+                    HStack(spacing: 3) { tile(2, height: height); tile(3, height: height) }
                 }
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if images.count > 4 {
                 Text("+\(images.count - 4)")
-                    .font(Theme.Fonts.footnoteSemibold).foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .font(Theme.Fonts.captionSemibold).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(.black.opacity(0.65), in: Capsule())
-                    .padding(8)
+                    .padding(6)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.55), lineWidth: 0.75))
     }
 
-    /// One photo keeps its own shape when the site sent its size (within sane limits).
+    /// One photo keeps its aspect ratio within compact feed bounds or fuller detail bounds.
     private func singleHeight(_ media: MediaImage) -> CGFloat {
-        guard let ratio = media.aspectRatio else { return 220 }
-        return min(max(340 / ratio, 160), 420)
+        guard let ratio = media.aspectRatio else { return compact ? 172 : 220 }
+        if compact {
+            return min(max(290 / ratio, 128), 220)
+        }
+        return min(max(340 / ratio, 160), 380)
     }
 
     private func tile(_ index: Int, height: CGFloat) -> some View {
@@ -139,36 +147,40 @@ struct RepostHeader: View {
 struct QuoteCard: View {
     @Environment(\.openRoute) private var openRoute
     let quote: QuotedPost
+    var compact: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                AvatarView(url: quote.author.avatarURL, name: quote.author.displayName, size: 22)
-                Text(quote.author.displayName).font(Theme.Fonts.footnoteSemibold).foregroundStyle(Theme.fg).lineLimit(1)
-                Text("@\(quote.author.username)").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            HStack(spacing: 5) {
+                AvatarView(url: quote.author.avatarURL, name: quote.author.displayName, size: compact ? 18 : 22)
+                Text(quote.author.displayName).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.fg).lineLimit(1)
+                Text("@\(quote.author.username)").font(Theme.Fonts.caption).foregroundStyle(Theme.muted).lineLimit(1)
                 if let date = quote.publishedAt {
-                    Text(RelativeTime.short(date)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
+                    Text(RelativeTime.short(date)).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
             }
             if let title = quote.title {
                 Text(title)
-                    .font(quote.isArticle ? Theme.Fonts.articleTitle : Theme.Fonts.subheadlineSemibold)
+                    .font(quote.isArticle ? Theme.Fonts.articleTitle : Theme.Fonts.footnoteSemibold)
                     .foregroundStyle(Theme.fg)
                     .lineLimit(2)
             }
             if !quote.text.isEmpty {
-                Text(quote.text).font(Theme.Fonts.subheadline).foregroundStyle(Theme.body).lineLimit(6)
+                Text(quote.text)
+                    .font(compact ? Theme.Fonts.footnote : Theme.Fonts.subheadline)
+                    .foregroundStyle(Theme.body)
+                    .lineLimit(compact ? 3 : 6)
             }
             if let first = quote.images.first {
-                MediaTile(media: first, points: 300)
-                    .frame(maxWidth: .infinity).frame(height: 140)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                MediaTile(media: first, points: 260)
+                    .frame(maxWidth: .infinity).frame(height: compact ? 104 : 140)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
-        .padding(12)
+        .padding(compact ? 9 : 12)
         .background(Theme.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.6), lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.55), lineWidth: 0.75))
         .contentShape(Rectangle())
         .onTapGesture { openRoute(Route.open(quote.asFeedItem)) }
         .accessibilityAddTraits(.isButton)
@@ -179,13 +191,14 @@ struct QuoteCard: View {
 struct VotablePoll: View {
     @Environment(AppModel.self) private var model
     let item: FeedItem
+    var compact: Bool = false
 
     var body: some View {
         let actions = model.postActions
         if let poll = actions.poll(item) {
             let open = !(poll.isEnded || (poll.endsAt.map { $0 < Date() } ?? false))
             let canVote = actions.caps(item.key.site)?.pollVoting == true && open && poll.myChoice == nil
-            PollView(poll: poll, vote: canVote ? { option in Task { await actions.vote(item, option: option) } } : nil)
+            PollView(poll: poll, compact: compact, vote: canVote ? { option in Task { await actions.vote(item, option: option) } } : nil)
         }
     }
 }
@@ -193,37 +206,40 @@ struct VotablePoll: View {
 /// Poll as bars; with `vote`, options are buttons (results appear after voting, as on the sites).
 struct PollView: View {
     let poll: Poll
+    var compact: Bool = false
     var vote: ((String) -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compact ? 5 : 8) {
             ForEach(poll.options, id: \.id) { option in
                 let showResults = vote == nil && poll.resultsVisible && option.percent != nil
                 ZStack(alignment: .leading) {
                     GeometryReader { geo in
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: compact ? 8 : 10)
                             .fill(option.isWinner || poll.myChoice == option.id ? Theme.accent.opacity(0.22) : Theme.surface)
                             .frame(width: showResults ? geo.size.width * CGFloat((option.percent ?? 0) / 100) : geo.size.width)
                     }
                     HStack(spacing: 6) {
                         Text(option.text)
-                            .font(option.isWinner ? Theme.Fonts.subheadlineSemibold : Theme.Fonts.subheadline)
+                            .font(compact
+                                  ? (option.isWinner ? Theme.Fonts.footnoteSemibold : Theme.Fonts.footnote)
+                                  : (option.isWinner ? Theme.Fonts.subheadlineSemibold : Theme.Fonts.subheadline))
                             .foregroundStyle(Theme.fg)
                             .lineLimit(2)
                         if poll.myChoice == option.id {
-                            Image(systemName: "checkmark.circle.fill").font(Theme.Fonts.footnote).foregroundStyle(Theme.accent)
+                            Image(systemName: "checkmark.circle.fill").font(Theme.Fonts.caption).foregroundStyle(Theme.accent)
                                 .accessibilityLabel(L10n.t("poll.yourVote"))
                         }
                         Spacer(minLength: 4)
                         if showResults, let percent = option.percent {
-                            Text("\(Int(percent.rounded()))%").font(Theme.Fonts.footnoteSemibold).foregroundStyle(Theme.muted)
+                            Text("\(Int(percent.rounded()))%").font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .padding(.vertical, compact ? 7 : 10)
                 }
-                .frame(minHeight: Theme.Metrics.minTouch)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(vote == nil ? Theme.border.opacity(0.6) : Theme.accent, lineWidth: 1))
+                .frame(minHeight: compact ? 36 : Theme.Metrics.minTouch)
+                .overlay(RoundedRectangle(cornerRadius: compact ? 8 : 10).stroke(vote == nil ? Theme.border.opacity(0.55) : Theme.accent, lineWidth: 0.75))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if let vote {
@@ -260,18 +276,18 @@ struct LinkCardView: View {
     var body: some View {
         HStack(spacing: 0) {
             if let image = link.imageURL {
-                RemoteImage(url: image, points: 88).frame(width: 88, height: 72)
+                RemoteImage(url: image, points: 72).frame(width: 68, height: 58)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(link.domain ?? link.url.host ?? "").font(Theme.Fonts.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                Text(link.title ?? link.url.absoluteString).font(Theme.Fonts.subheadlineSemibold)
+                Text(link.title ?? link.url.absoluteString).font(Theme.Fonts.footnoteSemibold)
                     .foregroundStyle(Theme.fg).lineLimit(2)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).padding(.trailing, 10)
+            Image(systemName: "chevron.right").font(Theme.Fonts.caption).foregroundStyle(Theme.muted).padding(.trailing, 9)
         }
-        .frame(minHeight: 60)
+        .frame(minHeight: 54)
         .background(Theme.surface.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Metrics.radius))
         .overlay(RoundedRectangle(cornerRadius: Theme.Metrics.radius).stroke(Theme.border.opacity(0.6), lineWidth: 0.75))
@@ -326,12 +342,14 @@ struct MatchCardView: View {
 /// Everything attached to a post below its text, in the order the sites show it.
 struct PostAttachments: View {
     let item: FeedItem
+    var compact: Bool = false
 
     var body: some View {
-        if !item.images.isEmpty { ImageGrid(images: item.images).padding(.top, 6) }
-        if item.poll != nil { VotablePoll(item: item).padding(.top, 6) }
-        if let match = item.match { MatchCardView(match: match).padding(.top, 6) }
-        if let link = item.link, item.images.isEmpty { LinkCardView(link: link).padding(.top, 6) }
-        if let quote = item.quote { QuoteCard(quote: quote).padding(.top, 6) }
+        let gap: CGFloat = compact ? 4 : 6
+        if !item.images.isEmpty { ImageGrid(images: item.images, compact: compact).padding(.top, gap) }
+        if item.poll != nil { VotablePoll(item: item, compact: compact).padding(.top, gap) }
+        if let match = item.match { MatchCardView(match: match).padding(.top, gap) }
+        if let link = item.link, item.images.isEmpty { LinkCardView(link: link).padding(.top, gap) }
+        if let quote = item.quote { QuoteCard(quote: quote, compact: compact).padding(.top, gap) }
     }
 }

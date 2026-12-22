@@ -38,16 +38,27 @@ public actor TeswirlerClient: SiteClient {
         // There is no "typing…" on Teswirler.
         caps.chatDelete = true
         caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
-        // Post and profile actions of the site's web client (likes, saves, poll vote, delete, follow, search).
-        // Teswirler has no reposts, and pikirler cannot be edited (only blogs have updateBlog).
+        // Post, comment, discovery & safety actions (verified against official Teswirler Flutter client + live API).
         caps.likes = true
+        caps.reposts = true
+        caps.quotePosts = true
         caps.bookmarks = true
         caps.pollVoting = true
+        caps.editPosts = true
         caps.deletePosts = true
         caps.follow = true
         caps.search = true
         caps.moderation = true
         caps.chatPeopleSearch = true
+        caps.commentLikes = true
+        caps.deleteComments = true
+        caps.deleteConversations = true
+        caps.topics = true
+        caps.userSafety = true
+        caps.savedLists = true
+        caps.followersLists = true
+        caps.onlineUsers = true
+        caps.pushTokens = true
         return caps
     }()
 
@@ -139,7 +150,7 @@ public actor TeswirlerClient: SiteClient {
 
     static func author(_ j: JSONValue?) -> Author {
         Author(id: j?["id"]?.text, username: j?["username"]?.text ?? "?", name: j?["name"]?.text ?? "",
-               avatarURL: j?["avatar"]?.url)
+               avatarURL: j?["avatar"]?.url, isVerified: j?["isVerified"]?.bool)
     }
 
     /// `images: [{url, type: IMAGE|VIDEO}]`; videos are mp4 files on the same storage.
@@ -178,6 +189,21 @@ public actor TeswirlerClient: SiteClient {
         return nil
     }
 
+    static func quotedPikir(_ j: JSONValue?) -> QuotedPost? {
+        guard let j, j.object != nil, let id = j["id"]?.text else { return nil }
+        return QuotedPost(
+            key: ItemKey(site: .teswirler, id: id),
+            author: author(j["author"]),
+            text: j["content"]?.string ?? "",
+            title: j["title"]?.text,
+            images: images(j["images"]),
+            publishedAt: j["createdAt"]?.date,
+            webURL: web.appendingPathComponent("pikirler").appendingPathComponent(id),
+            detailRef: id,
+            isArticle: false
+        )
+    }
+
     static func pikir(_ j: JSONValue) -> FeedItem? {
         guard let id = j["id"]?.text, let date = j["createdAt"]?.date else { return nil }
         var item = FeedItem(
@@ -186,8 +212,16 @@ public actor TeswirlerClient: SiteClient {
             likeCount: j["likesCount"]?.int, replyCount: j.first("commentsCount", "repliesCount")?.int,
             webURL: web.appendingPathComponent("pikirler").appendingPathComponent(id), detailRef: id)
         item.poll = poll(j["poll"])
+        item.quote = quotedPikir(j["quoted"])
         item.likedByMe = j["isLikedByMe"]?.bool
         item.savedByMe = j["isSavedByMe"]?.bool
+        item.repostedByMe = j["isRepostedByMe"]?.bool
+        item.repostCount = j.first("repostsCount", "quotesCount")?.int
+        item.editedAt = j["editedAt"]?.date
+        if let by = j["repostedBy"], by.object != nil {
+            item.repostedBy = author(by)
+            item.repostedAt = j["repostedAt"]?.date
+        }
         item.isHiddenByModeration = blockedFlag(j) ?? false
         return item
     }
@@ -204,6 +238,7 @@ public actor TeswirlerClient: SiteClient {
         item.savedByMe = j["isSavedByMe"]?.bool
         item.isRecommended = j["isRecommended"]?.bool
         item.isHiddenByModeration = blockedFlag(j) ?? false
+        item.editedAt = j["contentUpdatedAt"]?.date
         return item
     }
 
@@ -212,8 +247,23 @@ public actor TeswirlerClient: SiteClient {
         var images = Self.images(j["images"])
         if let url = j["image"]?.url ?? j["image"]?["url"]?.url { images.append(MediaImage(url: url, kind: mediaKind(nil, url: url))) }
         return Comment(key: ItemKey(site: .teswirler, id: id), author: author(j["author"]), text: j["content"]?.string ?? "",
-                       createdAt: j["createdAt"]?.date, likeCount: j["likesCount"]?.int, replyCount: j["repliesCount"]?.int,
-                       images: images)
+                       createdAt: j["createdAt"]?.date, likeCount: j["likesCount"]?.int,
+                       likedByMe: j["isLikedByMe"]?.bool, replyCount: j["repliesCount"]?.int,
+                       images: images, editedAt: j["editedAt"]?.date)
+    }
+
+    static func topic(_ j: JSONValue) -> Topic? {
+        guard let id = j["id"]?.text, let slug = j["slug"]?.text, let name = j["name"]?.text else { return nil }
+        return Topic(
+            id: id,
+            name: name,
+            slug: slug,
+            description: j["description"]?.text,
+            postsCount: j["teswirsCount"]?.int,
+            articlesCount: j["blogsCount"]?.int,
+            followersCount: j["followersCount"]?.int,
+            isFollowedByMe: j["isFollowedByMe"]?.bool
+        )
     }
 
     // MARK: - Post and profile actions (the site's web API module)
@@ -222,7 +272,7 @@ public actor TeswirlerClient: SiteClient {
 
     private func toggle(_ path: String, on: Bool) async throws -> JSONValue {
         guard session.account != nil else { throw APIError.signInRequired }
-        let url = URL(string: Self.api.absoluteString + path)!
+        guard let url = URL(string: Self.api.absoluteString + path) else { throw APIError.decoding("url") }
         if on { return try await sendAuthorized(.json("POST", url, body: .object([:]))) }
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
@@ -240,6 +290,71 @@ public actor TeswirlerClient: SiteClient {
     public func setSaved(_ item: FeedItem, on: Bool) async throws -> PostState? {
         let data = try await toggle("/\(collection(item))/\(item.key.id.urlPathEscaped)/save", on: on)
         return PostState(saved: data.first("isSaved", "saved", "isSavedByMe")?.bool ?? on)
+    }
+
+    /// `POST|DELETE /pikirler/{id}/repost` (Teswirler mobile client reposts).
+    public func setRepost(_ item: FeedItem, on: Bool) async throws -> PostState? {
+        guard item.kind == .pikir else { throw APIError.notSupported("action.unsupported") }
+        let data = try await toggle("/pikirler/\(item.key.id.urlPathEscaped)/repost", on: on)
+        return PostState(
+            reposted: data.first("isReposted", "reposted", "isRepostedByMe")?.bool ?? on,
+            repostCount: data.first("repostsCount", "repostCount", "quotesCount", "count")?.int
+        )
+    }
+
+    /// `PATCH /pikirler/{id}` `{content}` (Teswirler mobile client `updatePikir`).
+    public func editPost(_ item: FeedItem, text: String) async throws -> FeedItem? {
+        guard item.kind == .pikir else { throw APIError.notSupported("action.unsupported") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        let url = Self.api.appendingPathComponent("pikirler").appendingPathComponent(item.key.id)
+        let data = try await sendAuthorized(.json("PATCH", url, body: .object(["content": .string(text)])))
+        return Self.pikir(data)
+    }
+
+    /// `POST /pikirler` with `quotedId` (Teswirler mobile client `createQuote`).
+    public func quotePost(_ item: FeedItem, text: String, photos: [Data]) async throws -> PublishOutcome {
+        guard item.kind == .pikir else { throw APIError.notSupported("action.unsupported") }
+        guard session.account != nil else { throw APIError.signInRequired }
+        var urls: [JSONValue] = []
+        for (index, photo) in photos.enumerated() {
+            urls.append(.string(try await upload(photo, name: "quote-\(index + 1).jpg")))
+        }
+        let body: JSONValue = .object([
+            "content": .string(text),
+            "images": .array(urls),
+            "poll": .null,
+            "mentionedUserIds": .array([]),
+            "quotedId": .string(item.key.id),
+        ])
+        let data = try await sendAuthorized(.json("POST", Self.api.appendingPathComponent("pikirler"), body: body))
+        if let created = Self.pikir(data) { return .published(created) }
+        return .publishedWithoutItem
+    }
+
+    /// `POST|DELETE /pikirler/{postId}/comments/{commentId}/like` or `/blogs/comments/{commentId}/like`.
+    public func setCommentLike(_ comment: Comment, on post: FeedItem, on: Bool) async throws -> CommentLikeState {
+        let path: String
+        if post.kind == .article {
+            path = "/blogs/comments/\(comment.key.id.urlPathEscaped)/like"
+        } else {
+            path = "/pikirler/\(post.key.id.urlPathEscaped)/comments/\(comment.key.id.urlPathEscaped)/like"
+        }
+        let data = try await toggle(path, on: on)
+        return CommentLikeState(
+            liked: data.first("isLiked", "liked", "isLikedByMe")?.bool ?? on,
+            likeCount: data.first("likesCount", "likeCount", "count")?.int
+        )
+    }
+
+    /// `DELETE /pikirler/{postId}/comments/{commentId}` or `/blogs/comments/{commentId}`.
+    public func deleteComment(_ comment: Comment, on post: FeedItem) async throws {
+        let path: String
+        if post.kind == .article {
+            path = "/blogs/comments/\(comment.key.id.urlPathEscaped)"
+        } else {
+            path = "/pikirler/\(post.key.id.urlPathEscaped)/comments/\(comment.key.id.urlPathEscaped)"
+        }
+        _ = try await toggle(path, on: false)
     }
 
     /// `POST /pikirler/{id}/poll/vote {optionId}`.
@@ -277,14 +392,175 @@ public actor TeswirlerClient: SiteClient {
         }
     }
 
-    /// `GET /pikirler?hashtag={tag}&sort=latest&cursor` (the hashtag page of the site).
+    /// `GET /pikirler/hashtag/{tag}?skip&take` (dedicated hashtag endpoint from Teswirler mobile API).
     public func tagPage(_ tag: String, cursor: String?) async throws -> SourcePage {
-        var query = Self.feedQuery(cursor)
-        query.append(.init(name: "hashtag", value: Hashtag.slug(tag)))
-        let data = try await getPublic(path: "/pikirler", query: query)
-        let items = (data["items"]?.array ?? data.listItems).compactMap(Self.pikir)
-        let next = data["nextCursor"]?.text
+        let skip = Int(cursor ?? "0") ?? 0
+        let slug = Hashtag.slug(tag)
+        let data = try await getPublic(path: "/pikirler/hashtag/\(slug.urlPathEscaped)",
+                                       query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(Self.pageSize))])
+        let rows = data["items"]?.array ?? data.listItems
+        let items = rows.compactMap(Self.pikir)
+        let next = data["nextCursor"]?.text ?? ((data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)) ? String(skip + rows.count) : nil)
         return SourcePage(items: items, nextCursor: next, hasMore: next != nil, oldestDate: items.map(\.publishedAt).min())
+    }
+
+    // MARK: - Discovery, Topics, Saved & Safety (Teswirler mobile API)
+
+    /// `GET /topics` → list of all topics.
+    public func topics() async throws -> [Topic] {
+        let data = try await getPublic(path: "/topics", query: [])
+        return data.listItems.compactMap(Self.topic)
+    }
+
+    /// `GET /blogs?topic={slug}&skip&take` (or `/pikirler?topic={slug}`).
+    public func topicFeed(slug: String, kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let path = kind == .article ? "/blogs" : "/pikirler"
+        let data = try await getPublic(path: path, query: [
+            .init(name: "topic", value: slug),
+            .init(name: "skip", value: String(skip)),
+            .init(name: "take", value: String(Self.pageSize)),
+        ])
+        let rows = data["items"]?.array ?? data.listItems
+        let items = rows.compactMap(kind == .article ? Self.blog : Self.pikir)
+        let next = data["nextCursor"]?.text ?? ((data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)) ? String(skip + rows.count) : nil)
+        return SourcePage(items: items, nextCursor: next, hasMore: next != nil, oldestDate: items.map(\.publishedAt).min())
+    }
+
+    /// `POST|DELETE /topics/{slug}/follow`.
+    public func setTopicFollow(slug: String, on: Bool) async throws -> Bool {
+        let data = try await toggle("/topics/\(slug.urlPathEscaped)/follow", on: on)
+        return data.first("isFollowedByMe", "isFollowing", "following")?.bool ?? on
+    }
+
+    /// `GET /blogs/recommended?skip&take`.
+    public func recommendedArticles(cursor: String?) async throws -> SourcePage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let data = try await getPublic(path: "/blogs/recommended", query: [
+            .init(name: "skip", value: String(skip)),
+            .init(name: "take", value: String(Self.pageSize)),
+        ])
+        let rows = data["items"]?.array ?? data.listItems
+        let items = rows.compactMap(Self.blog)
+        let more = data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)
+        return SourcePage(items: items, nextCursor: more ? String(skip + rows.count) : nil, hasMore: more,
+                          oldestDate: items.map(\.publishedAt).min())
+    }
+
+    /// `GET /me/saved/pikirler` or `/me/saved/blogs`.
+    public func savedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let skip = Int(cursor ?? "0") ?? 0
+        let path = kind == .article ? "/me/saved/blogs" : "/me/saved/pikirler"
+        let data = try await getData(path: path, query: [
+            .init(name: "skip", value: String(skip)),
+            .init(name: "take", value: String(Self.pageSize)),
+        ], auth: true)
+        let rows = data.listItems
+        let items = rows.compactMap(kind == .article ? Self.blog : Self.pikir)
+        let more = data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)
+        return SourcePage(items: items, nextCursor: more ? String(skip + rows.count) : nil, hasMore: more,
+                          oldestDate: items.map(\.publishedAt).min())
+    }
+
+    /// `GET /me/liked/pikirler` or `/me/liked/blogs`.
+    public func likedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let skip = Int(cursor ?? "0") ?? 0
+        let path = kind == .article ? "/me/liked/blogs" : "/me/liked/pikirler"
+        let data = try await getData(path: path, query: [
+            .init(name: "skip", value: String(skip)),
+            .init(name: "take", value: String(Self.pageSize)),
+        ], auth: true)
+        let rows = data.listItems
+        let items = rows.compactMap(kind == .article ? Self.blog : Self.pikir)
+        let more = data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)
+        return SourcePage(items: items, nextCursor: more ? String(skip + rows.count) : nil, hasMore: more,
+                          oldestDate: items.map(\.publishedAt).min())
+    }
+
+    /// `GET /users/online` → currently online users.
+    public func onlineUsers() async throws -> [Author] {
+        let data = try await getPublic(path: "/users/online", query: [])
+        return data.listItems.map { Self.author($0) }
+    }
+
+    /// `GET /users/{username}/followers?skip&take`.
+    public func followers(username: String, cursor: String?) async throws -> SearchPage {
+        try await userRelationList(path: "/users/\(username.urlPathEscaped)/followers", cursor: cursor)
+    }
+
+    /// `GET /users/{username}/following?skip&take`.
+    public func following(username: String, cursor: String?) async throws -> SearchPage {
+        try await userRelationList(path: "/users/\(username.urlPathEscaped)/following", cursor: cursor)
+    }
+
+    private func userRelationList(path: String, cursor: String?) async throws -> SearchPage {
+        let skip = Int(cursor ?? "0") ?? 0
+        let data = try await getPublic(path: path, query: [
+            .init(name: "skip", value: String(skip)),
+            .init(name: "take", value: String(Self.pageSize)),
+        ])
+        let rows = data.listItems
+        let people = rows.map { row in Self.author(row["user"] ?? row) }
+        let more = data["hasMore"]?.bool ?? (rows.count >= Self.pageSize)
+        return SearchPage(people: people, nextCursor: more ? String(skip + rows.count) : nil)
+    }
+
+    /// `POST|DELETE /users/{username}/block` (personal block list, separate from moderator `/admin/users/{id}/block`).
+    public func setPersonalBlock(_ username: String, on: Bool) async throws {
+        _ = try await toggle("/users/\(username.urlPathEscaped)/block", on: on)
+    }
+
+    /// `POST|DELETE /users/{username}/mute`.
+    public func setUserMuted(_ username: String, on: Bool) async throws {
+        _ = try await toggle("/users/\(username.urlPathEscaped)/mute", on: on)
+    }
+
+    /// `GET /me/relations` → `{blocked: [...], muted: [...]}`.
+    public func userRelations() async throws -> UserRelations {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let data = try await getData(path: "/me/relations", query: [], auth: true)
+        func usernames(_ key: String) -> Set<String> {
+            Set((data[key]?.array ?? []).compactMap { entry in
+                (entry["username"]?.text ?? entry["user"]?["username"]?.text ?? entry.text)?.lowercased()
+            })
+        }
+        return UserRelations(
+            blockedUsernames: usernames("blocked").union(usernames("blockedUsers")),
+            mutedUsernames: usernames("muted").union(usernames("mutedUsers"))
+        )
+    }
+
+    /// `POST /reports` `{targetType, targetId, reason, details?}`.
+    public func report(targetType: ReportTarget, targetID: String, reason: String, details: String?) async throws {
+        guard session.account != nil else { throw APIError.signInRequired }
+        var body: [String: JSONValue] = [
+            "targetType": .string(targetType.rawValue),
+            "targetId": .string(targetID),
+            "reason": .string(reason),
+        ]
+        if let details = details?.trimmingCharacters(in: .whitespacesAndNewlines), !details.isEmpty {
+            body["details"] = .string(details)
+        }
+        _ = try await sendAuthorized(.json("POST", Self.api.appendingPathComponent("reports"), body: .object(body)))
+    }
+
+    /// `POST /notifications/push-token` `{token, platform}`.
+    public func registerPushToken(_ token: String, platform: String = "ios") async throws {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let url = Self.api.appendingPathComponent("notifications").appendingPathComponent("push-token")
+        _ = try await sendAuthorized(.json("POST", url, body: .object([
+            "token": .string(token),
+            "platform": .string(platform),
+        ])))
+    }
+
+    /// `DELETE /notifications/push-token` `{token}`.
+    public func unregisterPushToken(_ token: String) async throws {
+        guard session.account != nil else { throw APIError.signInRequired }
+        let url = Self.api.appendingPathComponent("notifications").appendingPathComponent("push-token")
+        _ = try await sendAuthorized(.json("DELETE", url, body: .object(["token": .string(token)])))
     }
 
     public func chatPeople(_ query: String) async throws -> [Author] {
@@ -322,6 +598,9 @@ public actor TeswirlerClient: SiteClient {
             .with(follow: j["isFollowedByMe"]?.bool.map { $0 ? .following : FollowState.none })
         profile.role = j["role"]?.text.map(AccountRole.init(rawRole:))
         profile.isBlocked = j.first("blocked", "isBlocked")?.bool
+        profile.isVerified = j["isVerified"]?.bool
+        profile.isBlockedByMe = j.first("isBlockedByMe", "blockedByMe")?.bool
+        profile.isMutedByMe = j.first("isMutedByMe", "mutedByMe")?.bool
         return profile
     }
 
@@ -364,11 +643,10 @@ public actor TeswirlerClient: SiteClient {
     }
 
     public func refreshAccount() async throws -> Account? {
-        guard let previous = session.account else { return nil }
+        guard session.accessToken != nil || session.refreshToken != nil || session.account != nil else { return nil }
         let me = try await getData(path: "/auth/me", query: [], auth: true)
-        guard session.account?.userID == previous.userID else { return nil }
-        guard let account = Self.account(from: me, fallbackID: previous.userID, fallbackUsername: previous.username),
-              account.userID == previous.userID else {
+        guard let account = Self.account(from: me, fallbackID: session.account?.userID,
+                                         fallbackUsername: session.account?.username) else {
             throw APIError.decoding("auth/me")
         }
         session.account = account
@@ -379,7 +657,11 @@ public actor TeswirlerClient: SiteClient {
     public func signIn(identifier: String, password: String) async throws -> Account {
         http.clearCookies()
         session = StoredSession()
-        try await authenticate("/auth/login", body: .object(["identifier": .string(identifier), "password": .string(password)]))
+        try await authenticate("/auth/login", body: .object([
+            "identifier": .string(identifier),
+            "password": .string(password),
+            "returnTokens": .bool(true),
+        ]))
         let me = try await getData(path: "/auth/me", query: [], auth: true)
         guard let account = Self.account(from: me, fallbackUsername: identifier) else { throw APIError.decoding("auth/me") }
         session.account = account
@@ -387,9 +669,27 @@ public actor TeswirlerClient: SiteClient {
         return account
     }
 
+    /// `POST /auth/google/token` `{idToken, returnTokens: true}` (native mobile Google Sign-In).
+    public func signInWithGoogle(idToken: String) async throws -> Account {
+        http.clearCookies()
+        session = StoredSession()
+        try await authenticate("/auth/google/token", body: .object([
+            "idToken": .string(idToken),
+            "returnTokens": .bool(true),
+        ]))
+        let me = try await getData(path: "/auth/me", query: [], auth: true)
+        guard let account = Self.account(from: me) else { throw APIError.decoding("auth/me") }
+        session.account = account
+        persist()
+        return account
+    }
+
     public func signOut() async {
-        if session.accessToken != nil {
-            var r = URLRequest.json("POST", Self.api.appendingPathComponent("auth/logout"), body: .object([:]))
+        if let access = session.accessToken {
+            var payload: [String: JSONValue] = [:]
+            if let refresh = session.refreshToken { payload["refreshToken"] = .string(refresh) }
+            var r = URLRequest.json("POST", Self.api.appendingPathComponent("auth/logout"), body: .object(payload))
+            r.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
             r.setValue("cookie", forHTTPHeaderField: "X-Auth-Transport")
             r.setValue(Self.web.absoluteString, forHTTPHeaderField: "Origin")
             _ = try? await http.send(r)
@@ -401,7 +701,7 @@ public actor TeswirlerClient: SiteClient {
 
     private func authenticate(_ path: String, body: JSONValue) async throws {
         var r = URLRequest.json("POST", Self.api.appendingPathComponent(String(path.dropFirst())), body: body)
-        // Same transport as the site and the bot: refresh token in an httpOnly cookie, access token in JSON.
+        // Supports both JSON token delivery (`returnTokens: true`) and cookie fallback.
         r.setValue("cookie", forHTTPHeaderField: "X-Auth-Transport")
         r.setValue(Self.web.absoluteString, forHTTPHeaderField: "Origin")
         let result = try await http.send(r)
@@ -417,9 +717,14 @@ public actor TeswirlerClient: SiteClient {
             throw APIError.http(status: result.status, message: Self.serverMessage(result.data))
         }
         let json = try JSONValue(data: result.data)
-        guard let token = json["data"]?["token"]?["accessToken"]?.text else { throw APIError.decoding("token") }
+        let data = json["data"] ?? json
+        guard let token = data["token"]?["accessToken"]?.text ?? data["accessToken"]?.text else {
+            throw APIError.decoding("token")
+        }
         session.accessToken = token
-        if let refresh = json["data"]?["token"]?["refreshToken"]?.text { session.refreshToken = refresh }
+        if let refresh = data["token"]?["refreshToken"]?.text ?? data["refreshToken"]?.text {
+            session.refreshToken = refresh
+        }
         persist()
     }
 
@@ -429,7 +734,9 @@ public actor TeswirlerClient: SiteClient {
     /// everyone waits for it.
     private func refresh() async throws {
         if let running = refreshTask { return try await running.value }
-        let body: JSONValue = session.refreshToken.map { .object(["refreshToken": .string($0)]) } ?? .object([:])
+        var payload: [String: JSONValue] = ["returnTokens": .bool(true)]
+        if let token = session.refreshToken { payload["refreshToken"] = .string(token) }
+        let body: JSONValue = .object(payload)
         let task = Task { try await self.authenticate("/auth/refresh", body: body) }
         refreshTask = task
         defer { refreshTask = nil }
@@ -691,26 +998,37 @@ public actor TeswirlerClient: SiteClient {
         _ = try? await sendAuthorized(.json("PATCH", url, body: .object([:])))
     }
 
+    /// `DELETE /conversations/{id}` (Teswirler mobile client `deleteConversation`).
+    public func deleteConversation(_ conversation: ConversationKey) async throws {
+        guard conversation.site == .teswirler else { throw APIError.notSupported("error.wrongsite") }
+        let url = Self.api.appendingPathComponent("conversations").appendingPathComponent(conversation.id)
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        _ = try await sendAuthorized(request)
+    }
+
     // MARK: - Notifications
 
-    /// `GET /notifications?skip&take` (used by the working Telegram bot) plus `/notifications/unread-count`
-    /// and the unread state of the first conversations page.
+    /// `GET /notifications?skip&take`, `/notifications/unread-count`, and lightweight `/conversations/unread-count`.
     public func activity() async throws -> ActivitySummary {
         guard session.account != nil else { throw APIError.signInRequired }
-        // Three independent calls, made at the same time.
+        // Three lightweight calls in parallel.
         async let list = getData(path: "/notifications",
                                  query: [.init(name: "skip", value: "0"), .init(name: "take", value: "20")], auth: true)
         async let counter = try? getData(path: "/notifications/unread-count", query: [], auth: true)
-        async let conversationPage = try? conversations(cursor: nil)
+        async let chatCounter = try? getData(path: "/conversations/unread-count", query: [], auth: true)
         let data = try await list
         let recent = data.listItems.compactMap(Self.notification)
         var unread: Int? = recent.filter { !$0.isRead }.count
         if let count = await counter {
             unread = count.int ?? count.first("count", "unreadCount", "unread", "total")?.int ?? unread
         }
-        let chats = await conversationPage
-        let unreadChats = chats.map { page in
-            page.conversations.filter { ($0.unreadCount ?? 0) > 0 || $0.hasUnread == true }.count
+        var unreadChats: Int?
+        if let chatCount = await chatCounter {
+            unreadChats = chatCount.int ?? chatCount.first("count", "unreadCount", "unread", "total")?.int
+        }
+        if unreadChats == nil, let page = try? await conversations(cursor: nil) {
+            unreadChats = page.conversations.filter { ($0.unreadCount ?? 0) > 0 || $0.hasUnread == true }.count
         }
         return ActivitySummary(site: .teswirler, unreadNotifications: unread, unreadChats: unreadChats, recent: recent)
     }

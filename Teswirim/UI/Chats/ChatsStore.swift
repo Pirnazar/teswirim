@@ -108,4 +108,16 @@ final class ChatsStore {
         if read { c.unreadCount = c.unreadCount.map { _ in 0 }; c.hasUnread = c.hasUnread.map { _ in false } }
         conversations[key] = c
     }
+
+    func delete(_ conversation: Conversation) async -> String? {
+        guard let client = clients[conversation.key.site] else { return nil }
+        let removed = conversations.removeValue(forKey: conversation.key)
+        do {
+            try await client.deleteConversation(conversation.key)
+            return nil
+        } catch {
+            if let removed { conversations[conversation.key] = removed }
+            return APIError.from(error).userMessage
+        }
+    }
 }

@@ -86,6 +86,23 @@
         }
       }
     },
+    "a11y.verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтверждённый аккаунт"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tassyklanan hasap"
+          }
+        }
+      }
+    },
     "a11y.video": {
       "extractionState": "manual",
       "localizations": {
@@ -728,6 +745,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hat pozulsynmy? Ony siz hem, gürrüňdeşiňiz hem görmez."
+          }
+        }
+      }
+    },
+    "chat.deleteConversationConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить этот чат?"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu söhbetdeşligi pozmalymy?"
           }
         }
       }
@@ -1429,6 +1463,23 @@
         }
       }
     },
+    "comment.deleteConfirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить комментарий?"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teswiri pozmalymy?"
+          }
+        }
+      }
+    },
     "comment.replyTo": {
       "extractionState": "manual",
       "localizations": {
@@ -2054,6 +2105,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu amal başga saýt üçin"
+          }
+        }
+      }
+    },
+    "explore.online": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сейчас онлайн"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Häzir onlaýn"
           }
         }
       }
@@ -3758,6 +3826,23 @@
         }
       }
     },
+    "post.edited": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменено"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Üýtgedilen"
+          }
+        }
+      }
+    },
     "post.isReply": {
       "extractionState": "manual",
       "localizations": {
@@ -4149,6 +4234,74 @@
         }
       }
     },
+    "quote.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цитировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitata bilen paýlaş"
+          }
+        }
+      }
+    },
+    "quote.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цитата на %@"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ sahypasynda sitata"
+          }
+        }
+      }
+    },
+    "quote.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавьте комментарий…"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pikiriňizi goşuň…"
+          }
+        }
+      }
+    },
+    "quote.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цитировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sitata"
+          }
+        }
+      }
+    },
     "reply.action": {
       "extractionState": "manual",
       "localizations": {
@@ -4315,6 +4468,346 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu saýtda jogap ýazyp bolmaýar"
+          }
+        }
+      }
+    },
+    "report.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пожаловаться"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şikaýat et"
+          }
+        }
+      }
+    },
+    "report.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подробности"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goşmaça maglumat"
+          }
+        }
+      }
+    },
+    "report.detailsPlaceholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Опишите проблему (необязательно)"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebäbini gysgaça düşündiriň (hökmany däl)"
+          }
+        }
+      }
+    },
+    "report.reason.harassment": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оскорбления или травля"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kemsitmek ýa-da yzarlamak"
+          }
+        }
+      }
+    },
+    "report.reason.hate_speech": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разжигание ненависти"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýigrenç we duşmançylyk"
+          }
+        }
+      }
+    },
+    "report.reason.header": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Причина"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sebäp"
+          }
+        }
+      }
+    },
+    "report.reason.inappropriate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неприемлемый контент"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edepsiz mazmun"
+          }
+        }
+      }
+    },
+    "report.reason.misinformation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ложная информация"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ýalan maglumat"
+          }
+        }
+      }
+    },
+    "report.reason.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Другое"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başga sebäp"
+          }
+        }
+      }
+    },
+    "report.reason.spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спам"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spam"
+          }
+        }
+      }
+    },
+    "report.sent": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Жалоба отправлена."
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şikaýatyňyz ugradyldy."
+          }
+        }
+      }
+    },
+    "report.submit": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ugrat"
+          }
+        }
+      }
+    },
+    "report.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Жалоба"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şikaýat"
+          }
+        }
+      }
+    },
+    "safety.block": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заблокировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Petikle"
+          }
+        }
+      }
+    },
+    "safety.mute": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть публикации"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesini öçür"
+          }
+        }
+      }
+    },
+    "safety.unblock": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разблокировать"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Petikden çykar"
+          }
+        }
+      }
+    },
+    "safety.unmute": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показывать публикации"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesini aç"
+          }
+        }
+      }
+    },
+    "saved.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённых записей пока нет"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heniz bellik ýok"
+          }
+        }
+      }
+    },
+    "saved.signIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите в аккаунт, чтобы видеть закладки"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bellikleri görmek üçin hasabyňyza giriň"
+          }
+        }
+      }
+    },
+    "saved.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закладки"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Belliklerim"
           }
         }
       }
@@ -4621,6 +5114,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "şu wagt"
+          }
+        }
+      }
+    },
+    "topics.articlesCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статей: %d"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d makala"
+          }
+        }
+      }
+    },
+    "topics.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Темы"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mowzuklar"
           }
         }
       }

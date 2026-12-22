@@ -139,6 +139,9 @@ public struct Profile: Hashable, Sendable {
     /// Confirmed server role and block status when provided by the API (nil when unknown).
     public var role: AccountRole?
     public var isBlocked: Bool?
+    public var isVerified: Bool?
+    public var isBlockedByMe: Bool?
+    public var isMutedByMe: Bool?
     public var tabs: [ProfileTab]
     public var webURL: URL
     /// First page of the default tab when the profile request already carries it (Makalam).
@@ -190,6 +193,27 @@ public struct Reaction: Hashable, Sendable {
             if (me != nil && user == me) || r["reactedByMe"]?.bool == true || r["mine"]?.bool == true { mine.insert(emoji) }
         }
         return order.map { Reaction(emoji: $0, count: counts[$0] ?? 1, mine: mine.contains($0)) }
+    }
+}
+
+// MARK: - Topics (Teswirler Mowzuklar)
+
+public struct Topic: Identifiable, Hashable, Codable, Sendable {
+    public let id: String
+    public var name: String
+    public var slug: String
+    public var description: String?
+    public var postsCount: Int?
+    public var articlesCount: Int?
+    public var followersCount: Int?
+    public var isFollowedByMe: Bool?
+
+    public init(id: String, name: String, slug: String, description: String? = nil,
+                postsCount: Int? = nil, articlesCount: Int? = nil,
+                followersCount: Int? = nil, isFollowedByMe: Bool? = nil) {
+        self.id = id; self.name = name; self.slug = slug; self.description = description
+        self.postsCount = postsCount; self.articlesCount = articlesCount
+        self.followersCount = followersCount; self.isFollowedByMe = isFollowedByMe
     }
 }
 

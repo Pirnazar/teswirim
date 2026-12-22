@@ -47,7 +47,33 @@ public protocol SiteClient: AnyObject, Sendable {
     func vote(_ item: FeedItem, option: String) async throws -> Poll?
     func deletePost(_ item: FeedItem) async throws
     func editPost(_ item: FeedItem, text: String) async throws -> FeedItem?
+    func quotePost(_ item: FeedItem, text: String, photos: [Data]) async throws -> PublishOutcome
     func setFollow(_ profile: Profile, on: Bool) async throws -> FollowState
+
+    // Comments (signed in)
+    func setCommentLike(_ comment: Comment, on post: FeedItem, on: Bool) async throws -> CommentLikeState
+    func deleteComment(_ comment: Comment, on post: FeedItem) async throws
+
+    // Discovery, saved collections & relations
+    func topics() async throws -> [Topic]
+    func topicFeed(slug: String, kind: ContentKind, cursor: String?) async throws -> SourcePage
+    func setTopicFollow(slug: String, on: Bool) async throws -> Bool
+    func recommendedArticles(cursor: String?) async throws -> SourcePage
+    func savedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage
+    func likedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage
+    func onlineUsers() async throws -> [Author]
+    func followers(username: String, cursor: String?) async throws -> SearchPage
+    func following(username: String, cursor: String?) async throws -> SearchPage
+
+    // Safety, Google auth & push tokens
+    func setPersonalBlock(_ username: String, on: Bool) async throws
+    func setUserMuted(_ username: String, on: Bool) async throws
+    func userRelations() async throws -> UserRelations
+    func report(targetType: ReportTarget, targetID: String, reason: String, details: String?) async throws
+    func signInWithGoogle(idToken: String) async throws -> Account
+    func registerPushToken(_ token: String, platform: String) async throws
+    func unregisterPushToken(_ token: String) async throws
+    func deleteConversation(_ conversation: ConversationKey) async throws
 
     // Search and tags (public)
     func search(_ query: String, scope: SearchScope, cursor: String?) async throws -> SearchPage
@@ -121,7 +147,39 @@ public extension SiteClient {
     func vote(_ item: FeedItem, option: String) async throws -> Poll? { throw APIError.notSupported("action.unsupported") }
     func deletePost(_ item: FeedItem) async throws { throw APIError.notSupported("action.unsupported") }
     func editPost(_ item: FeedItem, text: String) async throws -> FeedItem? { throw APIError.notSupported("action.unsupported") }
+    func quotePost(_ item: FeedItem, text: String, photos: [Data]) async throws -> PublishOutcome { throw APIError.notSupported("action.unsupported") }
     func setFollow(_ profile: Profile, on: Bool) async throws -> FollowState { throw APIError.notSupported("action.unsupported") }
+    func setCommentLike(_ comment: Comment, on post: FeedItem, on: Bool) async throws -> CommentLikeState {
+        throw APIError.notSupported("action.unsupported")
+    }
+    func deleteComment(_ comment: Comment, on post: FeedItem) async throws { throw APIError.notSupported("action.unsupported") }
+    func topics() async throws -> [Topic] { [] }
+    func topicFeed(slug: String, kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        SourcePage(items: [], nextCursor: nil, hasMore: false)
+    }
+    func setTopicFollow(slug: String, on: Bool) async throws -> Bool { throw APIError.notSupported("action.unsupported") }
+    func recommendedArticles(cursor: String?) async throws -> SourcePage {
+        SourcePage(items: [], nextCursor: nil, hasMore: false)
+    }
+    func savedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        SourcePage(items: [], nextCursor: nil, hasMore: false)
+    }
+    func likedItems(kind: ContentKind, cursor: String?) async throws -> SourcePage {
+        SourcePage(items: [], nextCursor: nil, hasMore: false)
+    }
+    func onlineUsers() async throws -> [Author] { [] }
+    func followers(username: String, cursor: String?) async throws -> SearchPage { SearchPage(nextCursor: nil) }
+    func following(username: String, cursor: String?) async throws -> SearchPage { SearchPage(nextCursor: nil) }
+    func setPersonalBlock(_ username: String, on: Bool) async throws { throw APIError.notSupported("action.unsupported") }
+    func setUserMuted(_ username: String, on: Bool) async throws { throw APIError.notSupported("action.unsupported") }
+    func userRelations() async throws -> UserRelations { UserRelations() }
+    func report(targetType: ReportTarget, targetID: String, reason: String, details: String?) async throws {
+        throw APIError.notSupported("action.unsupported")
+    }
+    func signInWithGoogle(idToken: String) async throws -> Account { throw APIError.notSupported("action.unsupported") }
+    func registerPushToken(_ token: String, platform: String) async throws { throw APIError.notSupported("action.unsupported") }
+    func unregisterPushToken(_ token: String) async throws {}
+    func deleteConversation(_ conversation: ConversationKey) async throws { throw APIError.notSupported("chat.action.unsupported") }
     func search(_ query: String, scope: SearchScope, cursor: String?) async throws -> SearchPage {
         throw APIError.notSupported("action.unsupported")
     }

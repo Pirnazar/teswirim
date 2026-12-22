@@ -11,7 +11,7 @@
   - `Replies.swift`, `RichContent.swift`, `Social.swift`, `Moderation.swift`, `Activity.swift`, `Realtime.swift`, `SecretStore.swift`, `L10n.swift`, `JSONValue.swift`.
 - **`Teswirim/API/`**:
   - `SiteClient.swift`: Shared client abstractions/protocols.
-  - `TeswirlerClient.swift`: NestJS REST client (`https://api.teswirler.com`, `{"data": ...}` envelope, JWT bearer + serialized `/auth/refresh` via httpOnly cookie).
+  - `TeswirlerClient.swift`: NestJS REST client (`https://api.teswirler.com`, `{"data": ...}` envelope, JWT bearer + serialized `/auth/refresh` with mobile `returnTokens: true` + cookie fallback, reposts & quotes, pikir editing, comment likes/deletes, `/conversations/unread-count` & chat deletion, `/pikirler/hashtag/{tag}`, topics, online users, saved/liked lists, followers/following, personal block/mute/reports, `/auth/google/token`, `/notifications/push-token`).
   - `MakalamClient.swift`: React Router loader (`*.data` / `_routes=`) + Django session/CSRF client (`POST /login/_.data`, `POST /posts/action`, `POST /posts/upload`, `/chat-api/*`, Centrifugo WebSocket `wss://makalam.com/connection/websocket`).
   - `MakalamRESTClient.swift`: optional JSON REST client using `/api/*`, Bearer authentication, a persistent device ID and optional official client registration. The web transport is selected by default while the REST feed and article endpoints return HTTP 403 to Teswirim.
 - **`Teswirim/Platform/`**:

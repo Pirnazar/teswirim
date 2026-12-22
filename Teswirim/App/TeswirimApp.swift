@@ -149,14 +149,38 @@ private struct PostActionDialogs: ViewModifier {
                 }
                 Button(L10n.t("action.cancel"), role: .cancel) { actions.confirmDelete = nil }
             }
+            .confirmationDialog(L10n.t("comment.deleteConfirm"),
+                                isPresented: Binding(get: { actions.confirmDeleteComment != nil }, set: { if !$0 { actions.confirmDeleteComment = nil } }),
+                                titleVisibility: .visible) {
+                Button(L10n.t("post.delete"), role: .destructive) {
+                    if let (comment, post) = actions.confirmDeleteComment {
+                        Task { await actions.deleteComment(comment, on: post) }
+                    }
+                    actions.confirmDeleteComment = nil
+                }
+                Button(L10n.t("action.cancel"), role: .cancel) { actions.confirmDeleteComment = nil }
+            }
             .sheet(item: $actions.editing) { item in
                 EditPostSheet(item: item)
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $actions.quoting) { item in
+                QuotePostSheet(item: item)
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $actions.reporting) { req in
+                ReportSheet(request: req)
                     .presentationDragIndicator(.visible)
             }
             .alert(L10n.t("chat.actionFailed"), isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
                 Button("OK", role: .cancel) { actions.error = nil }
             } message: {
                 Text(actions.error ?? "")
+            }
+            .alert(L10n.t("report.title"), isPresented: Binding(get: { actions.notice != nil }, set: { if !$0 { actions.notice = nil } })) {
+                Button("OK", role: .cancel) { actions.notice = nil }
+            } message: {
+                Text(actions.notice ?? "")
             }
     }
 }

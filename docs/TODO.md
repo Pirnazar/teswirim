@@ -18,8 +18,8 @@
 
 ## Known Operational & Backend Gaps
 - [ ] **Backend dependencies (out of app scope, required on server side)**:
-  - **APNs iOS Push**: Neither Teswirler nor Makalam has iOS APNs device registration/delivery (Web Push only).
-  - **Native Google OAuth**: Neither site supports PKCE / custom-scheme code exchange for native apps.
+  - **APNs iOS Push**: Makalam has Web Push only; Teswirler exposes `POST|DELETE /notifications/push-token` (implemented in `TeswirlerClient`), pending Apple Developer APNs capability + server-side FCM/APNs bridge setup.
+  - **Native Google OAuth**: Makalam has browser-only OAuth; Teswirler exposes `POST /auth/google/token` (`signInWithGoogle(idToken:)` implemented in `TeswirlerClient`), pending iOS Google Sign-In OAuth client ID setup.
   - **Makalam chronological public API & token auth**: Needed for strict chronological merging without cookie+CSRF scraping.
   - **Makalam REST availability**: Obtain approved API access for Teswirim and verify the feed, article, chat, notification and authenticated write responses. Run `Tools\swift-win.cmd run --build-system native LiveCheck --makalam-rest` before enabling `MAKALAM_REST_ENABLED` for builds.
   - **Teswirler `Idempotency-Key` / `clientId`** on `POST /pikirler` and `POST /conversations/{id}/messages`, plus published character limit in `/auth/me`.

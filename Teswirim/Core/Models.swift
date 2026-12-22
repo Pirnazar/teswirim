@@ -39,9 +39,10 @@ public struct Author: Hashable, Codable, Sendable {
     public var username: String
     public var name: String
     public var avatarURL: URL?
+    public var isVerified: Bool?
 
-    public init(id: String? = nil, username: String, name: String, avatarURL: URL? = nil) {
-        self.id = id; self.username = username; self.name = name; self.avatarURL = avatarURL
+    public init(id: String? = nil, username: String, name: String, avatarURL: URL? = nil, isVerified: Bool? = nil) {
+        self.id = id; self.username = username; self.name = name; self.avatarURL = avatarURL; self.isVerified = isVerified
     }
 
     public var displayName: String { name.isEmpty ? username : name }
@@ -115,6 +116,8 @@ public struct FeedItem: Identifiable, Hashable, Codable, Sendable {
     /// Teswirler moderation metadata when confirmed by the API (nil when unknown).
     public var isRecommended: Bool?
     public var isHiddenByModeration: Bool?
+    /// Timestamp when the post was last edited (nil when never edited or unknown).
+    public var editedAt: Date?
 
     public init(key: ItemKey, kind: ContentKind, author: Author, publishedAt: Date, text: String,
                 title: String? = nil, coverURL: URL? = nil, images: [MediaImage] = [],
@@ -149,14 +152,17 @@ public struct Comment: Identifiable, Hashable, Sendable {
     public var text: String
     public var createdAt: Date?
     public var likeCount: Int?
+    public var likedByMe: Bool?
     public var replyCount: Int?
     public var images: [MediaImage]
     public var replyToUsername: String?
+    public var editedAt: Date?
     public init(key: ItemKey, author: Author, text: String, createdAt: Date?, likeCount: Int? = nil,
-                replyCount: Int? = nil, images: [MediaImage] = [], replyToUsername: String? = nil) {
+                likedByMe: Bool? = nil, replyCount: Int? = nil, images: [MediaImage] = [],
+                replyToUsername: String? = nil, editedAt: Date? = nil) {
         self.key = key; self.author = author; self.text = text; self.createdAt = createdAt
-        self.likeCount = likeCount; self.replyCount = replyCount; self.images = images
-        self.replyToUsername = replyToUsername
+        self.likeCount = likeCount; self.likedByMe = likedByMe; self.replyCount = replyCount; self.images = images
+        self.replyToUsername = replyToUsername; self.editedAt = editedAt
     }
 }
 
@@ -254,6 +260,17 @@ public struct SiteCapabilities: Sendable {
     public var chatDelete = false
     public var chatReactions: [String] = []
     public var chatTyping = false
+    /// Extended social, discovery & safety capabilities (Teswirler mobile API & Makalam REST API).
+    public var quotePosts = false
+    public var commentLikes = false
+    public var deleteComments = false
+    public var deleteConversations = false
+    public var topics = false
+    public var userSafety = false
+    public var savedLists = false
+    public var followersLists = false
+    public var onlineUsers = false
+    public var pushTokens = false
     public init(login: CapabilityStatus, googleLogin: CapabilityStatus, publish: CapabilityStatus,
                 photos: CapabilityStatus, chats: CapabilityStatus, textLimit: Int?, maxImages: Int,
                 maxImageBytes: Int?, lostResponseCheck: String) {

@@ -36,6 +36,8 @@ struct ChatsScreen: View {
 struct ConversationList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openRoute) private var openRoute
+    @State private var deleting: Conversation?
+    @State private var deleteError: String?
 
     var body: some View {
         let store = model.chats
@@ -54,6 +56,7 @@ struct ConversationList: View {
                         .feedRow()
                 }
                 ForEach(conversations) { conversation in
+                    let canDelete = model.clients[conversation.key.site]?.capabilities.deleteConversations == true
                     VStack(spacing: 0) {
                         ConversationRow(conversation: conversation)
                         Hairline()
@@ -61,6 +64,15 @@ struct ConversationList: View {
                     .contentShape(Rectangle())
                     .onTapGesture { openRoute(.conversation(conversation)) }
                     .accessibilityAddTraits(.isButton)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if canDelete {
+                            Button(role: .destructive) {
+                                deleting = conversation
+                            } label: {
+                                Label(L10n.t("chat.delete"), systemImage: "trash")
+                            }
+                        }
+                    }
                     .feedRow()
                 }
                 ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
@@ -83,6 +95,25 @@ struct ConversationList: View {
         }
         .background(Theme.bg)
         .task { await store.loadAll() }
+        .confirmationDialog(L10n.t("chat.deleteConversationConfirm"),
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button(L10n.t("chat.delete"), role: .destructive) {
+                if let target = deleting {
+                    Task {
+                        if let err = await store.delete(target) { deleteError = err }
+                    }
+                }
+                deleting = nil
+            }
+            Button(L10n.t("action.cancel"), role: .cancel) { deleting = nil }
+        }
+        .alert(L10n.t("chat.actionFailed"),
+               isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+            Button("OK", role: .cancel) { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
 
     @ViewBuilder
@@ -125,9 +156,9 @@ struct ConversationRow: View {
     private var unread: Bool { (conversation.unreadCount ?? 0) > 0 || conversation.hasUnread == true }
 
     var body: some View {
-        HStack(spacing: 12) {
-            AvatarView(url: conversation.peer?.avatarURL, name: conversation.title, size: 50)
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 11) {
+            AvatarView(url: conversation.peer?.avatarURL, name: conversation.title, size: 44)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(conversation.title)
                         .font(unread ? Theme.Fonts.headline : Theme.Fonts.subheadlineSemibold)
@@ -174,7 +205,7 @@ struct ConversationRow: View {
             }
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
-        .padding(.vertical, 12)
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint(unread ? L10n.t("a11y.unread") : "")

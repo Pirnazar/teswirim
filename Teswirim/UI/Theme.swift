@@ -72,17 +72,19 @@ enum Theme {
     }
 
     enum Metrics {
-        static let avatar: CGFloat = 40
-        static let rowPadding: CGFloat = 16
-        static let radius: CGFloat = 14
-        static let cardRadius: CGFloat = 16
+        static let avatar: CGFloat = 34
+        static let rowPadding: CGFloat = 14
+        static let radius: CGFloat = 12
+        static let cardRadius: CGFloat = 14
         static let pill: CGFloat = 999
         static let minTouch: CGFloat = 44
+        static let compactActionHeight: CGFloat = 32
     }
 
     // MARK: Dynamic Type Typography Scale
     enum Fonts {
         static let body = Font.body
+        static let feedBody = Font.subheadline
         static let callout = Font.callout
         static let headline = Font.headline
         static let subheadline = Font.subheadline
@@ -96,9 +98,9 @@ enum Theme {
         static let monoFootnote = Font.system(.footnote, design: .monospaced)
 
         /// New York serif pairing for long-form editorial articles (Makalalar).
-        static let articleTitle = Font.system(.title3, design: .serif, weight: .bold)
+        static let articleTitle = Font.system(.headline, design: .serif, weight: .bold)
         static let articleHeroTitle = Font.system(.title, design: .serif, weight: .bold)
-        static let articleExcerpt = Font.system(.subheadline, design: .serif)
+        static let articleExcerpt = Font.system(.footnote, design: .serif)
         static let readerBody = Font.system(.body, design: .serif)
 
         static func readerHeading(_ level: Int) -> Font {
@@ -170,24 +172,34 @@ struct AvatarView: View {
     }
 }
 
-/// Editorial source indicator ("Makalam" / "Teswirler") with distinct color and text label.
+/// Editorial source indicator ("Makalam" / "Teswirler") with distinct color and compact capsule.
 struct SourceBadge: View {
     let site: Site
     var body: some View {
         let tint = Theme.sourceTint(site)
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             Circle()
                 .fill(tint)
-                .frame(width: 5, height: 5)
+                .frame(width: 4.5, height: 4.5)
             Text(site.displayName)
                 .font(Theme.Fonts.caption2Semibold)
                 .foregroundStyle(tint)
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(tint.opacity(0.12), in: Capsule())
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1.5)
+        .background(tint.opacity(0.11), in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(L10n.f("a11y.source", site.displayName)))
+    }
+}
+
+/// Verified account seal shown next to verified authors (Teswirler `isVerified`).
+struct VerifiedBadge: View {
+    var body: some View {
+        Image(systemName: "checkmark.seal.fill")
+            .font(Theme.Fonts.caption)
+            .foregroundStyle(Theme.accent)
+            .accessibilityLabel(L10n.t("a11y.verified"))
     }
 }
 
@@ -196,7 +208,7 @@ struct FilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(SiteFilter.allCases) { option in
                     let selected = option == filter
                     Button {
@@ -209,17 +221,17 @@ struct FilterBar: View {
                             if option != .all, let site = option.sites.first {
                                 Circle()
                                     .fill(selected ? Theme.inverseFg : Theme.sourceTint(site))
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: 5, height: 5)
                             }
                             Text(option.title)
-                                .font(Theme.Fonts.subheadlineSemibold)
+                                .font(Theme.Fonts.footnoteSemibold)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                         .foregroundStyle(selected ? Theme.inverseFg : Theme.fg)
                         .background(selected ? Theme.inverse : Theme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(selected ? Color.clear : Theme.border.opacity(0.5), lineWidth: 0.75))
-                        .frame(minHeight: Theme.Metrics.minTouch)
+                        .overlay(Capsule().stroke(selected ? Color.clear : Theme.border.opacity(0.45), lineWidth: 0.5))
+                        .frame(minHeight: 34)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
