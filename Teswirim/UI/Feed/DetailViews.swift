@@ -479,7 +479,7 @@ struct CommentRow: View {
             Button {
                 UIPasteboard.general.string = displayText
                 Haptics.light()
-                model.showToast(L10n.t("toast.copied"), icon: "doc.on.doc")
+                model.showToast(L10n.t("toast.copied"))
             } label: {
                 Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
             }
