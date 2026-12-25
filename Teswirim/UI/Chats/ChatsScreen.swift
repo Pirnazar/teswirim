@@ -46,52 +46,64 @@ struct ConversationList: View {
         VStack(spacing: 0) {
             FilterBar(filter: $bindable.filter)
             Hairline()
-            List {
-                ForEach(store.filter.sites, id: \.self) { site in
-                    sourceStatus(site, store.states[site] ?? .idle)
-                        .feedRow()
-                }
-                if store.isFirstLoading && conversations.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(28)
-                        .feedRow()
-                }
-                ForEach(conversations) { conversation in
-                    let canDelete = model.clients[conversation.key.site]?.capabilities.deleteConversations == true
-                    VStack(spacing: 0) {
-                        ConversationRow(conversation: conversation)
-                        Hairline()
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(store.filter.sites, id: \.self) { site in
+                        sourceStatus(site, store.states[site] ?? .idle)
+                            .feedRow()
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { openRoute(.conversation(conversation)) }
-                    .accessibilityAddTraits(.isButton)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if canDelete {
-                            Button(role: .destructive) {
-                                deleting = conversation
-                            } label: {
-                                Label(L10n.t("chat.delete"), systemImage: "trash")
+                    if store.isFirstLoading && conversations.isEmpty {
+                        ProgressView().frame(maxWidth: .infinity).padding(28)
+                            .feedRow()
+                    }
+                    ForEach(conversations) { conversation in
+                        let canDelete = model.clients[conversation.key.site]?.capabilities.deleteConversations == true
+                        VStack(spacing: 0) {
+                            ConversationRow(conversation: conversation)
+                            Hairline()
+                        }
+                        .id(conversation.key)
+                        .contentShape(Rectangle())
+                        .onTapGesture { openRoute(.conversation(conversation)) }
+                        .accessibilityAddTraits(.isButton)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if canDelete {
+                                Button(role: .destructive) {
+                                    deleting = conversation
+                                } label: {
+                                    Label(L10n.t("chat.delete"), systemImage: "trash")
+                                }
                             }
                         }
+                        .feedRow()
                     }
-                    .feedRow()
+                    ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
+                        Button(L10n.f("chats.more", site.displayName)) { Task { await store.loadMore(site) } }
+                            .buttonStyle(PillButtonStyle(kind: .secondary))
+                            .frame(maxWidth: .infinity)
+                            .padding(12)
+                            .feedRow()
+                    }
+                    if conversations.isEmpty && store.filter.sites.allSatisfy({ store.states[$0] == .loaded }) {
+                        EmptyStateView(systemImage: "envelope", title: L10n.t("chats.empty"))
+                            .frame(maxWidth: .infinity)
+                            .feedRow()
+                    }
                 }
-                ForEach(store.filter.sites.filter { store.hasMore($0) }, id: \.self) { site in
-                    Button(L10n.f("chats.more", site.displayName)) { Task { await store.loadMore(site) } }
-                        .buttonStyle(PillButtonStyle(kind: .secondary))
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
-                        .feedRow()
-                }
-                if conversations.isEmpty && store.filter.sites.allSatisfy({ store.states[$0] == .loaded }) {
-                    EmptyStateView(systemImage: "envelope", title: L10n.t("chats.empty"))
-                        .frame(maxWidth: .infinity)
-                        .feedRow()
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, 0)
+                .refreshable { await store.loadAll() }
+                .onChange(of: model.reselectCount(.hatlar)) { _, _ in
+                    Haptics.light()
+                    if let first = conversations.first?.key {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo(first, anchor: .top)
+                        }
+                    }
+                    Task { await store.loadAll() }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 0)
-            .refreshable { await store.loadAll() }
         }
         .background(Theme.bg)
         .task { await store.loadAll() }

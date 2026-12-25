@@ -114,6 +114,8 @@ public actor MakalamRESTClient: SiteClient {
         caps.pollVoting = true               // `POST /api/posts/{id}/poll/vote/`
         caps.editPosts = true                // `PATCH /api/posts/{id}/`
         caps.deletePosts = true              // `DELETE /api/posts/{id}/`
+        caps.commentLikes = true             // `POST /api/posts/{id}/like/`
+        caps.deleteComments = true           // `DELETE /api/posts/{id}/`
         caps.follow = true                   // `POST /api/profiles/{username}/follow/`
         caps.search = true                   // `GET /api/search/{posts|articles|people}/`
         caps.chatRequests = true             // `folder=requests`, `POST .../accept/` | `.../decline/`
@@ -250,7 +252,23 @@ public actor MakalamRESTClient: SiteClient {
         let threadObj = data["thread"] ?? data
         let post = (threadObj["post"] ?? data["post"]).flatMap { Self.item($0) } ?? item
         let repliesNode = threadObj["replies"] ?? data["replies"]
-        return PostThread(post: post, replies: Self.replies(repliesNode, fallbackNext: threadObj["next"] ?? data["next"]))
+        let ancestors = Self.ancestors(threadObj["ancestors"] ?? data["ancestors"])
+        let ancestorsTruncated = (threadObj["ancestors_truncated"] ?? data["ancestors_truncated"])?.bool ?? false
+        let continuation = ((threadObj["continuation"] ?? data["continuation"])?.array ?? []).compactMap { Self.item($0) }
+        return PostThread(post: post, replies: Self.replies(repliesNode, fallbackNext: threadObj["next"] ?? data["next"]),
+                          ancestors: ancestors, ancestorsTruncated: ancestorsTruncated, continuation: continuation)
+    }
+
+    static func ancestors(_ j: JSONValue?) -> [ThreadAncestor] {
+        (j?.array ?? []).enumerated().compactMap { index, row in
+            if row["placeholder"]?.bool == true {
+                return .unavailable(id: row["id"]?.text ?? "placeholder-\(index)")
+            }
+            if let item = Self.item(row) {
+                return .post(item)
+            }
+            return nil
+        }
     }
 
     /// `GET /api/posts/{id}/replies/?sort=top&cursor=...`
@@ -482,12 +500,19 @@ public actor MakalamRESTClient: SiteClient {
 
     static func comment(_ post: JSONValue) -> Comment? {
         guard let id = post["id"]?.text else { return nil }
-        return Comment(key: ItemKey(site: .makalam, id: id), author: author(post["author"]),
+        let authorObj = author(post["author"])
+        let path = post["path"]?.text ?? "/@\(authorObj.username)/post/\(id)"
+        return Comment(key: ItemKey(site: .makalam, id: id), author: authorObj,
                        text: post["content"]?.string ?? "",
                        createdAt: post.first("published_date", "created_at")?.date,
                        likeCount: post["like_count"]?.int,
+                       likedByMe: post["is_liked"]?.bool,
+                       repostCount: post["repost_count"]?.int,
+                       repostedByMe: post["is_reposted"]?.bool,
                        replyCount: post["reply_count"]?.int, images: images(post["images"]),
-                       replyToUsername: post["reply_to"]?["username"]?.text)
+                       replyToUsername: post["reply_to"]?["username"]?.text,
+                       canEdit: post["can_edit"]?.bool, canDelete: post["can_delete"]?.bool,
+                       detailRef: path, webURL: absolute(path))
     }
 
     // MARK: - Session (Bearer token via `/api/authentication/*`)
@@ -982,6 +1007,18 @@ public actor MakalamRESTClient: SiteClient {
         let body = try await apiRequest("POST", "/api/posts/\(id.urlPathEscaped)/like/",
                                         body: .object(["is_liked": .bool(on)]), authenticated: true)
         return PostState(liked: body["is_liked"]?.bool ?? on, likeCount: body["like_count"]?.int)
+    }
+
+    /// `POST /api/posts/{commentId}/like/` `{ is_liked }` -> `{ is_liked, like_count }`.
+    public func setCommentLike(_ comment: Comment, on post: FeedItem, on: Bool) async throws -> CommentLikeState {
+        let body = try await apiRequest("POST", "/api/posts/\(comment.key.id.urlPathEscaped)/like/",
+                                        body: .object(["is_liked": .bool(on)]), authenticated: true)
+        return CommentLikeState(liked: body["is_liked"]?.bool ?? on, likeCount: body["like_count"]?.int)
+    }
+
+    /// `DELETE /api/posts/{commentId}/`
+    public func deleteComment(_ comment: Comment, on post: FeedItem) async throws {
+        _ = try await apiRequest("DELETE", "/api/posts/\(comment.key.id.urlPathEscaped)/", authenticated: true)
     }
 
     /// `POST /api/posts/{id}/repost/` `{ is_reposted }` -> `{ is_reposted, repost_count }`.

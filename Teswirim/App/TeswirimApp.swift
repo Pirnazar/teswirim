@@ -53,9 +53,22 @@ struct TeswirimApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
 
+    private var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { model.selectedTab },
+            set: { tapped in
+                if tapped == model.selectedTab {
+                    model.reselectTab(tapped)
+                } else {
+                    model.selectedTab = tapped
+                }
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var model = model
-        TabView(selection: $model.selectedTab) {
+        TabView(selection: tabSelection) {
             FeedScreen(store: model.pikirler, tab: .pikirler)
                 .tabItem { Label(L10n.t("tab.pikirler"), systemImage: "bubble.left.and.text.bubble.right.fill") }
                 .tag(AppTab.pikirler)
@@ -70,6 +83,14 @@ struct RootView: View {
                 .tabItem { Label(L10n.t("search.title"), systemImage: "magnifyingglass") }
                 .tag(AppTab.gozleg)
         }
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                ToastBanner(message: toast)
+                    .padding(.bottom, 64)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.28), value: model.toast)
         .sheet(isPresented: $model.showCompose) {
             ComposeScreen()
                 .presentationDragIndicator(.visible)

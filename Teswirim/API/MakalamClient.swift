@@ -30,12 +30,13 @@ public actor MakalamClient: SiteClient {
 
     static let base = URL(string: "https://makalam.com")!
 
-    private let http = SiteHTTP()
+    private let http: SiteHTTP
     private let vault: SessionVault
     private var session: StoredSession
 
-    public init(vault: SessionVault) {
+    public init(vault: SessionVault, http: SiteHTTP = SiteHTTP()) {
         self.vault = vault
+        self.http = http
         var caps = SiteCapabilities(
             login: .available,
             googleLogin: .unavailable("caps.makalam.google"),
@@ -55,12 +56,15 @@ public actor MakalamClient: SiteClient {
         caps.chatReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"] // POST …/messages/{seq}/reactions {emoji, on}
         caps.chatTyping = true          // Centrifugo channel typing:{id}
         // /posts/action intents of the site: like, repost, vote, edit, delete; /accounts/follow/; search and tags.
+        // Makalam replies are regular posts, so commentLikes and deleteComments work through `/posts/action`.
         // Makalam has no bookmarks.
         caps.likes = true
         caps.reposts = true
         caps.pollVoting = true
         caps.editPosts = true
         caps.deletePosts = true
+        caps.commentLikes = true
+        caps.deleteComments = true
         caps.follow = true
         caps.search = true
         caps.chatRequests = true        // folder=requests, POST …/accept | …/decline
@@ -139,7 +143,23 @@ public actor MakalamClient: SiteClient {
         guard let data = TurboStream.routeData(root, route: "routes/posts/thread"),
               let thread = data["thread"] else { throw APIError.decoding("routes/posts/thread") }
         let post = thread["post"].flatMap { Self.item($0) } ?? item
-        return PostThread(post: post, replies: Self.replies(thread["replies"], fallbackNext: data["next"]))
+        let ancestors = Self.ancestors(thread["ancestors"])
+        let ancestorsTruncated = thread["ancestors_truncated"]?.bool ?? false
+        let continuation = (thread["continuation"]?.array ?? []).compactMap { Self.item($0) }
+        return PostThread(post: post, replies: Self.replies(thread["replies"], fallbackNext: data["next"]),
+                          ancestors: ancestors, ancestorsTruncated: ancestorsTruncated, continuation: continuation)
+    }
+
+    static func ancestors(_ j: JSONValue?) -> [ThreadAncestor] {
+        (j?.array ?? []).enumerated().compactMap { index, row in
+            if row["placeholder"]?.bool == true {
+                return .unavailable(id: row["id"]?.text ?? "placeholder-\(index)")
+            }
+            if let item = Self.item(row) {
+                return .post(item)
+            }
+            return nil
+        }
     }
 
     public func moreReplies(for item: FeedItem, cursor: String) async throws -> CommentPage {
@@ -307,10 +327,15 @@ public actor MakalamClient: SiteClient {
 
     static func comment(_ post: JSONValue) -> Comment? {
         guard let id = post["id"]?.text else { return nil }
-        return Comment(key: ItemKey(site: .makalam, id: id), author: author(post["author"]), text: post["content"]?.string ?? "",
+        let authorObj = author(post["author"])
+        let path = post["path"]?.text ?? "/@\(authorObj.username)/post/\(id)"
+        return Comment(key: ItemKey(site: .makalam, id: id), author: authorObj, text: post["content"]?.string ?? "",
                        createdAt: post["published_date"]?.date, likeCount: post["like_count"]?.int,
-                       replyCount: post["reply_count"]?.int, images: images(post["images"]),
-                       replyToUsername: post["reply_to"]?["username"]?.text)
+                       likedByMe: post["is_liked"]?.bool, repostCount: post["repost_count"]?.int,
+                       repostedByMe: post["is_reposted"]?.bool, replyCount: post["reply_count"]?.int,
+                       images: images(post["images"]), replyToUsername: post["reply_to"]?["username"]?.text,
+                       canEdit: post["can_edit"]?.bool, canDelete: post["can_delete"]?.bool,
+                       detailRef: path, webURL: absolute(path))
     }
 
     // MARK: - Session (Django cookie session via the `routes/login` form)
@@ -791,14 +816,29 @@ public actor MakalamClient: SiteClient {
         }
     }
 
+    private static func rawPostID(_ id: String) -> JSONValue {
+        Int(id).map { .number(Double($0)) } ?? .string(id)
+    }
+
     private static func postID(_ item: FeedItem) -> JSONValue {
-        Int(item.key.id).map { .number(Double($0)) } ?? .string(item.key.id)
+        rawPostID(item.key.id)
     }
 
     /// `intent: like {id, value}` → `{is_liked, like_count}`.
     public func setLike(_ item: FeedItem, on: Bool) async throws -> PostState? {
         let body = try await postAction("like", ["id": Self.postID(item), "value": .bool(on)])
         return PostState(liked: body["is_liked"]?.bool ?? on, likeCount: body["like_count"]?.int)
+    }
+
+    /// Replies on Makalam are posts; like/unlike uses the same `POST /posts/action` `like` intent.
+    public func setCommentLike(_ comment: Comment, on post: FeedItem, on: Bool) async throws -> CommentLikeState {
+        let body = try await postAction("like", ["id": Self.rawPostID(comment.key.id), "value": .bool(on)])
+        return CommentLikeState(liked: body["is_liked"]?.bool ?? on, likeCount: body["like_count"]?.int)
+    }
+
+    /// Replies on Makalam are posts; deleting uses the same `POST /posts/action` `delete` intent.
+    public func deleteComment(_ comment: Comment, on post: FeedItem) async throws {
+        _ = try await postAction("delete", ["id": Self.rawPostID(comment.key.id)])
     }
 
     /// `intent: repost {id, value}` → `{is_reposted, repost_count}`.
@@ -1110,7 +1150,9 @@ public actor MakalamClient: SiteClient {
     /// `path` is a canonical site path (`/`, `/@user/post/1`, `/slug-12/`).
     /// `route` asks the server for that route's loader only (`_routes`, the single-fetch parameter the site's
     /// client uses on revalidation): the root loader (user, counters, rules, trends) is skipped.
-    func loader(_ path: String, query: String? = nil, route: String? = nil) async throws -> JSONValue {
+    /// Follows same-site `SingleFetchRedirect` responses (e.g. canonical username or `/post/{id}` redirects)
+    /// up to `redirectsRemaining` hops.
+    func loader(_ path: String, query: String? = nil, route: String? = nil, redirectsRemaining: Int = 3) async throws -> JSONValue {
         let dataPath = Self.dataPath(for: path)
         guard var components = URLComponents(url: Self.base, resolvingAgainstBaseURL: false) else {
             throw APIError.decoding("url")
@@ -1129,10 +1171,36 @@ public actor MakalamClient: SiteClient {
             return try TurboStream.decode(result.data)
         } catch TurboStream.DecodeError.redirect(let target) {
             if target.hasPrefix("/login") { throw APIError.signInRequired }
-            throw APIError.http(status: 404, message: nil)
+            guard redirectsRemaining > 0, let next = Self.sameSiteRedirectTarget(target) else {
+                throw APIError.http(status: 404, message: nil)
+            }
+            if next.path.hasPrefix("/login") { throw APIError.signInRequired }
+            if Self.dataPath(for: next.path) == dataPath && next.query == query {
+                throw APIError.http(status: 404, message: nil)
+            }
+            return try await loader(next.path, query: next.query, route: route, redirectsRemaining: redirectsRemaining - 1)
         } catch {
             throw APIError.decoding("turbo-stream")
         }
+    }
+
+    static func sameSiteRedirectTarget(_ target: String) -> (path: String, query: String?)? {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("/") {
+            let noFragment = trimmed.split(separator: "#", maxSplits: 1).first.map(String.init) ?? trimmed
+            let parts = noFragment.split(separator: "?", maxSplits: 1).map(String.init)
+            let path = parts[0].isEmpty ? "/" : parts[0]
+            let query = parts.count == 2 && !parts[1].isEmpty ? parts[1] : nil
+            return (path, query)
+        }
+        guard let url = URL(string: trimmed),
+              let host = url.host?.lowercased(),
+              host == "makalam.com" || host.hasSuffix(".makalam.com") else {
+            return nil
+        }
+        let path = url.path.isEmpty ? "/" : url.path
+        return (path, url.query)
     }
 
     /// React Router single-fetch URL: `/` → `/_.data`, `/a/` → `/a/_.data`, `/a` → `/a.data`.

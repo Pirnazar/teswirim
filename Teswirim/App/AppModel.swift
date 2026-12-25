@@ -56,6 +56,11 @@ final class AppModel {
 
     var selectedTab: AppTab = .pikirler
     var routers: [AppTab: TabRouter] = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, TabRouter()) })
+    /// Incremented when the user taps the already-selected tab at its root (triggers scroll-to-top & refresh).
+    private(set) var tabReselectCounts: [AppTab: Int] = [:]
+    /// Lightweight floating toast message (e.g. "Copied").
+    var toast: String?
+    private var toastTask: Task<Void, Never>?
     /// Site whose login sheet is shown.
     var loginSite: Site?
     var showAccounts = false
@@ -104,6 +109,32 @@ final class AppModel {
         let created = TabRouter()
         routers[tab] = created
         return created
+    }
+
+    func reselectCount(_ tab: AppTab) -> Int {
+        tabReselectCounts[tab] ?? 0
+    }
+
+    /// Standard iOS tab-tap behavior: pops to root if nested, otherwise triggers scroll-to-top & refresh.
+    func reselectTab(_ tab: AppTab) {
+        let tabRouter = router(tab)
+        if !tabRouter.path.isEmpty {
+            Haptics.light()
+            tabRouter.path.removeAll()
+        } else {
+            tabReselectCounts[tab, default: 0] += 1
+        }
+    }
+
+    /// Shows a brief floating toast pill that auto-dismisses.
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        toast = message
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            if self.toast == message { self.toast = nil }
+        }
     }
 
     /// Explicitly marks the navigation UI ready and drains any cold-start notification tap once on `@MainActor`.

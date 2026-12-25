@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A pikir and its replies, loaded from the site the post belongs to.
 struct PostDetailView: View {
@@ -8,6 +9,9 @@ struct PostDetailView: View {
     let item: FeedItem
 
     @State private var post: FeedItem?
+    @State private var ancestors: [ThreadAncestor] = []
+    @State private var ancestorsTruncated = false
+    @State private var continuation: [FeedItem] = []
     @State private var replies: [Comment] = []
     @State private var nextCursor: String?
     @State private var error: String?
@@ -32,6 +36,27 @@ struct PostDetailView: View {
                     LinkStubState(site: item.key.site, url: item.webURL, error: error, failure: loadGate.failure,
                                   notFoundKey: "dest.deleted.post", loading: loading) { Task { await load() } }
                 } else {
+                if !ancestors.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if ancestorsTruncated {
+                            HStack(spacing: 10) {
+                                VStack(spacing: 3) {
+                                    ForEach(0..<3, id: \.self) { _ in
+                                        Circle().fill(Theme.border).frame(width: 3, height: 3)
+                                    }
+                                }
+                                .frame(width: 34)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, Theme.Metrics.rowPadding)
+                            .padding(.top, 10)
+                            .padding(.bottom, 2)
+                        }
+                        ForEach(ancestors) { ancestor in
+                            ThreadAncestorRow(ancestor: ancestor)
+                        }
+                    }
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     if let by = item.repostedBy { RepostHeader(author: by, site: item.key.site) }
                     HStack(spacing: 10) {
@@ -70,8 +95,21 @@ struct PostDetailView: View {
                     .padding(.top, 2)
                     CountersRow(item: shown)
                 }
-                .padding(Theme.Metrics.rowPadding)
-                Hairline()
+                .padding(.horizontal, Theme.Metrics.rowPadding)
+                .padding(.top, ancestors.isEmpty ? Theme.Metrics.rowPadding : 8)
+                .padding(.bottom, Theme.Metrics.rowPadding)
+                if !continuation.isEmpty {
+                    Hairline()
+                    ForEach(continuation) { nextItem in
+                        let currentNext = model.postActions.current(nextItem)
+                        if !model.postActions.isRemoved(currentNext) {
+                            ThreadContinuationRow(item: currentNext)
+                            Hairline()
+                        }
+                    }
+                } else {
+                    Hairline()
+                }
                 }
 
                 CommentsSection(comments: replies, error: error, loading: loading, hasMore: nextCursor != nil,
@@ -125,6 +163,9 @@ struct PostDetailView: View {
             let thread = try await client.thread(for: item)
             guard loadGate.finishSuccess(generation: generation) == .apply else { return }
             post = thread.post
+            ancestors = thread.ancestors
+            ancestorsTruncated = thread.ancestorsTruncated
+            continuation = thread.continuation
             replies = thread.replies.comments
             nextCursor = thread.replies.nextCursor
             error = nil
@@ -229,10 +270,13 @@ struct CommentThread: View {
     private var indent: CGFloat { CGFloat(min(depth, 4)) * 22 }
 
     var body: some View {
-        if !model.moderation.isCommentDeleted(comment.key) {
-            let visibleChildren = children.filter { !model.moderation.isCommentDeleted($0.key) }
+        if !model.moderation.isCommentDeleted(comment.key) && !model.postActions.isCommentDeleted(comment.key) {
+            let visibleChildren = children.filter {
+                !model.moderation.isCommentDeleted($0.key) && !model.postActions.isCommentDeleted($0.key)
+            }
             let fresh = (added[comment.key] ?? []).filter { new in
-                !model.moderation.isCommentDeleted(new.key) && !children.contains { $0.key == new.key }
+                !model.moderation.isCommentDeleted(new.key) && !model.postActions.isCommentDeleted(new.key)
+                    && !children.contains { $0.key == new.key }
             }
             let total = max(comment.replyCount ?? 0, visibleChildren.count + fresh.count)
             VStack(alignment: .leading, spacing: 0) {
@@ -302,6 +346,14 @@ struct CommentRow: View {
     }
 
     var body: some View {
+        let displayText = model.postActions.currentCommentText(comment)
+        let asPost = comment.asFeedItem.map { model.postActions.current($0) }
+        let canEditOwn = model.postActions.canEditComment(comment)
+        let canDeleteOwn = model.postActions.canDeleteComment(comment)
+        let canReport = model.postActions.canReport(comment.key.site) && !canDeleteOwn
+        let canRepost = asPost != nil && model.postActions.caps(comment.key.site)?.reposts == true
+        let hasMenu = !displayText.isEmpty || asPost != nil || (post != nil && (canModerate || canDeleteOwn || canReport))
+
         HStack(alignment: .top, spacing: 10) {
             AvatarView(url: comment.author.avatarURL, name: comment.author.displayName, size: 30)
                 .padding(.top, 1)
@@ -317,32 +369,10 @@ struct CommentRow: View {
                         Text(RelativeTime.short(date)).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
                     }
                     Spacer(minLength: 0)
-                    let canDeleteOwn = model.postActions.canDeleteComment(comment)
-                    let canReport = model.postActions.canReport(comment.key.site) && !canDeleteOwn
-                    if let post, canModerate || canDeleteOwn || canReport {
+                    if hasMenu {
                         Menu {
-                            if canDeleteOwn {
-                                Button(role: .destructive) {
-                                    model.postActions.confirmDeleteComment = (comment, post)
-                                } label: {
-                                    Label(L10n.t("post.delete"), systemImage: "trash")
-                                }
-                            }
-                            if canReport {
-                                Button(role: .destructive) {
-                                    model.postActions.reporting = ReportRequest(
-                                        site: comment.key.site,
-                                        targetType: post.kind == .article ? .blogComment : .teswirComment,
-                                        targetID: comment.key.id,
-                                        label: comment.text.isEmpty ? "@\(comment.author.username)" : comment.text
-                                    )
-                                } label: {
-                                    Label(L10n.t("report.action"), systemImage: "flag")
-                                }
-                            }
-                            if canModerate {
-                                ModerationCommentMenuSection(comment: comment, post: post)
-                            }
+                            commentMenuItems(displayText: displayText, asPost: asPost, canEditOwn: canEditOwn,
+                                             canDeleteOwn: canDeleteOwn, canReport: canReport)
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(Theme.Fonts.footnoteSemibold)
@@ -357,8 +387,8 @@ struct CommentRow: View {
                 if let to = comment.replyToUsername {
                     Text(L10n.f("comment.replyTo", to)).font(Theme.Fonts.caption).foregroundStyle(Theme.muted)
                 }
-                if !comment.text.isEmpty {
-                    RichText(comment.text, site: comment.key.site)
+                if !displayText.isEmpty {
+                    RichText(displayText, site: comment.key.site)
                         .font(Theme.Fonts.feedBody)
                         .lineSpacing(1.5)
                         .foregroundStyle(Theme.body)
@@ -373,6 +403,7 @@ struct CommentRow: View {
                         } label: {
                             Label("\(max(0, likeState.likeCount ?? 0))",
                                   systemImage: likeState.liked ? "heart.fill" : "heart")
+                                .symbolEffect(.bounce, value: likeState.liked)
                                 .foregroundStyle(likeState.liked ? Theme.like : Theme.muted)
                                 .frame(minWidth: 36, minHeight: Theme.Metrics.compactActionHeight, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -382,7 +413,33 @@ struct CommentRow: View {
                     } else if let likes = comment.likeCount {
                         Label("\(likes)", systemImage: "heart")
                     }
-                    if let replies = comment.replyCount, replies > 0 { Label("\(replies)", systemImage: "bubble.right") }
+                    if canRepost, let asPost {
+                        let state = model.postActions.state(asPost)
+                        Button {
+                            Haptics.light()
+                            Task { await model.postActions.toggleRepost(asPost) }
+                        } label: {
+                            Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                                .symbolEffect(.bounce, value: state.reposted == true)
+                                .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
+                                .frame(minWidth: 36, minHeight: Theme.Metrics.compactActionHeight, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L10n.t(state.reposted == true ? "action.unrepost" : "action.repost"))
+                    }
+                    if let replies = comment.replyCount, replies > 0 {
+                        if let asPost {
+                            Button { openRoute(.post(asPost)) } label: {
+                                Label("\(replies)", systemImage: "bubble.right")
+                                    .frame(minHeight: Theme.Metrics.compactActionHeight)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                        } else {
+                            Label("\(replies)", systemImage: "bubble.right")
+                        }
+                    }
                     if let onReply {
                         Button(L10n.t("reply.action"), action: onReply)
                             .font(Theme.Fonts.captionSemibold)
@@ -399,28 +456,178 @@ struct CommentRow: View {
         }
         .padding(.horizontal, Theme.Metrics.rowPadding)
         .padding(.vertical, 8)
-        .modifier(CommentModerationContextMenu(comment: comment, post: post, enabled: canModerate))
+        .contextMenu {
+            commentMenuItems(displayText: displayText, asPost: asPost, canEditOwn: canEditOwn,
+                             canDeleteOwn: canDeleteOwn, canReport: canReport)
+        }
     }
-}
-
-private struct CommentModerationContextMenu: ViewModifier {
-    let comment: Comment
-    let post: FeedItem?
-    let enabled: Bool
 
     @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled, let post {
-            content.contextMenu {
-                ModerationCommentMenuSection(comment: comment, post: post)
+    private func commentMenuItems(displayText: String, asPost: FeedItem?, canEditOwn: Bool,
+                                  canDeleteOwn: Bool, canReport: Bool) -> some View {
+        if let asPost {
+            Button {
+                openRoute(.post(asPost))
+            } label: {
+                Label(L10n.t("comment.openThread"), systemImage: "text.bubble")
             }
-        } else {
-            content
+            ShareLink(item: asPost.webURL) {
+                Label(L10n.t("action.share"), systemImage: "square.and.arrow.up")
+            }
+        }
+        if !displayText.isEmpty {
+            Button {
+                UIPasteboard.general.string = displayText
+                Haptics.light()
+                model.showToast(L10n.t("toast.copied"))
+            } label: {
+                Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
+            }
+        }
+        if canEditOwn, let asPost {
+            Button {
+                model.postActions.editing = asPost
+            } label: {
+                Label(L10n.t("post.edit"), systemImage: "pencil")
+            }
+        }
+        if let post, canDeleteOwn {
+            Button(role: .destructive) {
+                model.postActions.confirmDeleteComment = (comment, post)
+            } label: {
+                Label(L10n.t("post.delete"), systemImage: "trash")
+            }
+        }
+        if let post, canReport {
+            Button(role: .destructive) {
+                model.postActions.reporting = ReportRequest(
+                    site: comment.key.site,
+                    targetType: post.kind == .article ? .blogComment : .teswirComment,
+                    targetID: comment.key.id,
+                    label: displayText.isEmpty ? "@\(comment.author.username)" : displayText
+                )
+            } label: {
+                Label(L10n.t("report.action"), systemImage: "flag")
+            }
+        }
+        if let post, canModerate {
+            ModerationCommentMenuSection(comment: comment, post: post)
         }
     }
 }
 
+/// Parent post or article shown above a focused reply, connected by a vertical thread line.
+private struct ThreadAncestorRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
+    let ancestor: ThreadAncestor
+
+    var body: some View {
+        switch ancestor {
+        case .post(let raw):
+            let item = model.postActions.current(raw)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(spacing: 4) {
+                    AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 34)
+                        .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
+                    Rectangle()
+                        .fill(Theme.border)
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                    if let title = item.title, item.kind == .article {
+                        Text(title)
+                            .font(Theme.Fonts.articleTitle)
+                            .foregroundStyle(Theme.fg)
+                            .lineLimit(2)
+                    }
+                    if !item.text.isEmpty {
+                        RichText(item.text, site: item.key.site)
+                            .font(Theme.Fonts.feedBody)
+                            .lineSpacing(1.5)
+                            .foregroundStyle(Theme.body)
+                            .lineLimit(8)
+                    }
+                    PostAttachments(item: item, compact: true)
+                    CountersRow(item: item, compact: true)
+                }
+                .padding(.bottom, 10)
+            }
+            .padding(.horizontal, Theme.Metrics.rowPadding)
+            .padding(.top, 10)
+            .contentShape(Rectangle())
+            .onTapGesture { openRoute(Route.open(item)) }
+            .accessibilityAddTraits(.isButton)
+
+        case .unavailable:
+            HStack(alignment: .top, spacing: 10) {
+                VStack(spacing: 4) {
+                    Circle()
+                        .fill(Theme.surface)
+                        .frame(width: 34, height: 34)
+                        .overlay {
+                            Image(systemName: "eye.slash")
+                                .font(Theme.Fonts.caption)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    Rectangle()
+                        .fill(Theme.border)
+                        .frame(width: 2)
+                        .frame(minHeight: 14, maxHeight: .infinity)
+                }
+                Text(L10n.t("thread.parentUnavailable"))
+                    .font(Theme.Fonts.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Metrics.radius))
+                    .padding(.bottom, 10)
+            }
+            .padding(.horizontal, Theme.Metrics.rowPadding)
+            .padding(.top, 10)
+        }
+    }
+}
+
+/// Author's follow-up self-thread post shown directly beneath the focused post.
+private struct ThreadContinuationRow: View {
+    @Environment(\.openRoute) private var openRoute
+    let item: FeedItem
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            AvatarView(url: item.author.avatarURL, name: item.author.displayName, size: 34)
+                .padding(.top, 1)
+                .onTapGesture { openRoute(.profile(item.key.site, item.author.username)) }
+            VStack(alignment: .leading, spacing: 4) {
+                AuthorLine(author: item.author, site: item.key.site, date: item.publishedAt)
+                if !item.text.isEmpty {
+                    RichText(item.text, site: item.key.site)
+                        .font(Theme.Fonts.feedBody)
+                        .lineSpacing(1.5)
+                        .foregroundStyle(Theme.body)
+                }
+                PostAttachments(item: item, compact: true)
+                CountersRow(item: item, compact: true)
+            }
+        }
+        .padding(.horizontal, Theme.Metrics.rowPadding)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { openRoute(Route.open(item)) }
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 // MARK: - Article reader
+
+private struct ArticleContentFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
 
 /// Native reader: cover, title, author line, then the article HTML converted to native blocks.
 /// Comments come from the site where the article is published.
@@ -440,6 +647,7 @@ struct ArticleReaderView: View {
     @State private var replyingTo: Comment?
     @State private var addedReplies: [ItemKey: [Comment]] = [:]
     @State private var loadingComments = false
+    @State private var readingProgress: CGFloat = 0
 
     init(item: FeedItem) {
         self.item = item
@@ -450,75 +658,108 @@ struct ArticleReaderView: View {
 
     var body: some View {
         let shown = model.postActions.current(detail?.item ?? item)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let cover = shown.coverURL {
-                    RemoteImage(url: cover, points: 430)
-                    .frame(height: 220)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    if let title = shown.title {
-                        Text(title)
-                            .font(Theme.Fonts.articleHeroTitle)
-                            .foregroundStyle(Theme.fg)
-                    }
-                    HStack(spacing: 10) {
-                        AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 42)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(shown.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
-                                if shown.author.isVerified == true { VerifiedBadge() }
-                                SourceBadge(site: shown.key.site)
-                            }
-                            Text(metaLine(shown)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
+        GeometryReader { outer in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let cover = shown.coverURL {
+                            RemoteImage(url: cover, points: 430)
+                                .frame(height: 220)
+                                .frame(maxWidth: .infinity)
+                                .clipped()
                         }
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
-                    .accessibilityAddTraits(.isButton)
-                    ModerationStatusBadges(item: shown)
-                    Hairline()
-                    if let error {
-                        VStack(spacing: 10) {
-                            Text(error).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let title = shown.title {
+                                Text(title)
+                                    .font(Theme.Fonts.articleHeroTitle)
+                                    .foregroundStyle(Theme.fg)
+                            }
                             HStack(spacing: 10) {
-                                if loadGate.failure == .signInRequired {
-                                    Button(L10n.f("login.button.site", item.key.site.displayName)) {
-                                        model.loginSite = item.key.site
+                                AvatarView(url: shown.author.avatarURL, name: shown.author.displayName, size: 42)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(shown.author.displayName).font(Theme.Fonts.subheadlineSemibold).foregroundStyle(Theme.fg)
+                                        if shown.author.isVerified == true { VerifiedBadge() }
+                                        SourceBadge(site: shown.key.site)
                                     }
-                                    .buttonStyle(PillButtonStyle(kind: .primary))
+                                    Text(metaLine(shown)).font(Theme.Fonts.footnote).foregroundStyle(Theme.muted)
                                 }
-                                Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
-                                if NotificationRouting.isSafeWebURL(item.webURL) {
-                                    Button(L10n.t("link.openInBrowser")) { model.openBrowser(item.webURL) }
-                                        .buttonStyle(PillButtonStyle(kind: .secondary))
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { openRoute(.profile(shown.key.site, shown.author.username)) }
+                            .accessibilityAddTraits(.isButton)
+                            ModerationStatusBadges(item: shown)
+                            Hairline()
+                            if let error {
+                                VStack(spacing: 10) {
+                                    Text(error).foregroundStyle(Theme.danger).multilineTextAlignment(.center)
+                                    HStack(spacing: 10) {
+                                        if loadGate.failure == .signInRequired {
+                                            Button(L10n.f("login.button.site", item.key.site.displayName)) {
+                                                model.loginSite = item.key.site
+                                            }
+                                            .buttonStyle(PillButtonStyle(kind: .primary))
+                                        }
+                                        Button(L10n.t("action.retry")) { Task { await load() } }.buttonStyle(PillButtonStyle(kind: .secondary))
+                                        if NotificationRouting.isSafeWebURL(item.webURL) {
+                                            Button(L10n.t("link.openInBrowser")) { model.openBrowser(item.webURL) }
+                                                .buttonStyle(PillButtonStyle(kind: .secondary))
+                                        }
+                                    }
                                 }
+                                .frame(maxWidth: .infinity)
+                            } else if detail == nil {
+                                ProgressView().frame(maxWidth: .infinity).padding(30)
+                            } else {
+                                ArticleBody(blocks: blocks)
+                                CountersRow(item: shown)
+                                    .padding(.top, 8)
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                    } else if detail == nil {
-                        ProgressView().frame(maxWidth: .infinity).padding(30)
-                    } else {
-                        ArticleBody(blocks: blocks)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 18)
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: ArticleContentFrameKey.self,
+                                                   value: geo.frame(in: .named("articleScroll")))
+                        }
+                    )
+
+                    if detail != nil {
+                        Hairline()
+                        Text(L10n.t("article.comments"))
+                            .font(Theme.Fonts.headline).foregroundStyle(Theme.fg)
+                            .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 18).padding(.bottom, 4)
+                        CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
+                                        hasMore: commentsCursor != nil, emptyKey: "article.noComments",
+                                        post: detail?.item, added: addedReplies,
+                                        onReply: { replyingTo = $0 }) {
+                            Task { await loadComments(more: true) }
+                        } retry: { Task { await loadComments(more: false) } }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 18)
-
-                if detail != nil {
-                    Hairline()
-                    Text(L10n.t("article.comments"))
-                        .font(Theme.Fonts.headline).foregroundStyle(Theme.fg)
-                        .padding(.horizontal, Theme.Metrics.rowPadding).padding(.top, 18).padding(.bottom, 4)
-                    CommentsSection(comments: comments, error: commentsError, loading: loadingComments,
-                                    hasMore: commentsCursor != nil, emptyKey: "article.noComments",
-                                    post: detail?.item, added: addedReplies,
-                                    onReply: { replyingTo = $0 }) {
-                        Task { await loadComments(more: true) }
-                    } retry: { Task { await loadComments(more: false) } }
+            }
+            .coordinateSpace(name: "articleScroll")
+            .onPreferenceChange(ArticleContentFrameKey.self) { frame in
+                let scrollable = frame.height - outer.size.height
+                guard scrollable > 40 else { readingProgress = 0; return }
+                let next = min(max(-frame.minY / scrollable, 0), 1)
+                if abs(next - readingProgress) > 0.005 {
+                    readingProgress = next
+                }
+            }
+            .overlay(alignment: .top) {
+                if detail != nil && readingProgress > 0.01 {
+                    GeometryReader { bar in
+                        Rectangle()
+                            .fill(Theme.accent)
+                            .frame(width: bar.size.width * readingProgress, height: 2.5)
+                    }
+                    .frame(height: 2.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
         }

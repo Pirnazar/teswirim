@@ -153,16 +153,47 @@ public struct Comment: Identifiable, Hashable, Sendable {
     public var createdAt: Date?
     public var likeCount: Int?
     public var likedByMe: Bool?
+    public var repostCount: Int?
+    public var repostedByMe: Bool?
     public var replyCount: Int?
     public var images: [MediaImage]
     public var replyToUsername: String?
     public var editedAt: Date?
+    public var canEdit: Bool?
+    public var canDelete: Bool?
+    /// Site-specific detail path when a reply can be opened as its own thread (Makalam replies are posts).
+    public var detailRef: String?
+    public var webURL: URL?
     public init(key: ItemKey, author: Author, text: String, createdAt: Date?, likeCount: Int? = nil,
-                likedByMe: Bool? = nil, replyCount: Int? = nil, images: [MediaImage] = [],
-                replyToUsername: String? = nil, editedAt: Date? = nil) {
+                likedByMe: Bool? = nil, repostCount: Int? = nil, repostedByMe: Bool? = nil,
+                replyCount: Int? = nil, images: [MediaImage] = [],
+                replyToUsername: String? = nil, editedAt: Date? = nil,
+                canEdit: Bool? = nil, canDelete: Bool? = nil,
+                detailRef: String? = nil, webURL: URL? = nil) {
         self.key = key; self.author = author; self.text = text; self.createdAt = createdAt
-        self.likeCount = likeCount; self.likedByMe = likedByMe; self.replyCount = replyCount; self.images = images
+        self.likeCount = likeCount; self.likedByMe = likedByMe
+        self.repostCount = repostCount; self.repostedByMe = repostedByMe
+        self.replyCount = replyCount; self.images = images
         self.replyToUsername = replyToUsername; self.editedAt = editedAt
+        self.canEdit = canEdit; self.canDelete = canDelete
+        self.detailRef = detailRef; self.webURL = webURL
+    }
+
+    /// Converts a reply into a full `FeedItem` when the site exposes replies as standalone posts (Makalam).
+    public var asFeedItem: FeedItem? {
+        guard let detailRef, let webURL else { return nil }
+        var item = FeedItem(
+            key: key, kind: .pikir, author: author, publishedAt: createdAt ?? Date(),
+            text: text, images: images, likeCount: likeCount, replyCount: replyCount,
+            webURL: webURL, detailRef: detailRef, isReply: true
+        )
+        item.likedByMe = likedByMe
+        item.repostedByMe = repostedByMe
+        item.repostCount = repostCount
+        item.canEdit = canEdit
+        item.canDelete = canDelete
+        item.editedAt = editedAt
+        return item
     }
 }
 
@@ -172,10 +203,40 @@ public struct CommentPage: Sendable {
     public init(comments: [Comment], nextCursor: String?) { self.comments = comments; self.nextCursor = nextCursor }
 }
 
+/// Parent entry above a focused reply in a post thread (either a loadable post/article or an unavailable placeholder).
+public enum ThreadAncestor: Identifiable, Hashable, Sendable {
+    case post(FeedItem)
+    case unavailable(id: String)
+
+    public var id: String {
+        switch self {
+        case .post(let item): return item.key.description
+        case .unavailable(let id): return "unavailable:\(id)"
+        }
+    }
+
+    public var item: FeedItem? {
+        if case .post(let item) = self { return item }
+        return nil
+    }
+}
+
 public struct PostThread: Sendable {
     public var post: FeedItem
     public var replies: CommentPage
-    public init(post: FeedItem, replies: CommentPage) { self.post = post; self.replies = replies }
+    /// Parent posts leading up to `post` when `post` is a reply (oldest first, Makalam `thread.ancestors`).
+    public var ancestors: [ThreadAncestor]
+    public var ancestorsTruncated: Bool
+    /// Author's follow-up self-thread posts directly attached after `post` (Makalam `thread.continuation`).
+    public var continuation: [FeedItem]
+    public init(post: FeedItem, replies: CommentPage, ancestors: [ThreadAncestor] = [],
+                ancestorsTruncated: Bool = false, continuation: [FeedItem] = []) {
+        self.post = post
+        self.replies = replies
+        self.ancestors = ancestors
+        self.ancestorsTruncated = ancestorsTruncated
+        self.continuation = continuation
+    }
 }
 
 public struct ArticleDetail: Sendable {

@@ -341,6 +341,81 @@ struct EmptyStateView: View {
     }
 }
 
+/// Floating pill toast used for quick non-blocking feedback (e.g. copied text).
+struct ToastBanner: View {
+    let message: String
+
+    var body: some View {
+        Text(message)
+            .font(Theme.Fonts.footnoteSemibold)
+            .foregroundStyle(Theme.inverseFg)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(Theme.inverse.opacity(0.92), in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .allowsHitTesting(false)
+            .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// Subtle skeleton placeholder shown while a feed is performing its initial cold load.
+struct FeedSkeletonRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isArticle: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isArticle {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.surface).frame(width: 20, height: 20)
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 110, height: 11)
+                        Spacer()
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(height: 15)
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 180, height: 15)
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(height: 11)
+                        }
+                        RoundedRectangle(cornerRadius: 10).fill(Theme.surface).frame(width: 74, height: 74)
+                    }
+                }
+                .padding(.horizontal, Theme.Metrics.rowPadding)
+                .padding(.vertical, 12)
+                Hairline().padding(.leading, Theme.Metrics.rowPadding)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Circle().fill(Theme.surface).frame(width: Theme.Metrics.avatar, height: Theme.Metrics.avatar)
+                    VStack(alignment: .leading, spacing: 7) {
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 130, height: 12)
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(height: 13)
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 210, height: 13)
+                        HStack(spacing: 24) {
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 34, height: 10)
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 34, height: 10)
+                            RoundedRectangle(cornerRadius: 4).fill(Theme.surface).frame(width: 34, height: 10)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, Theme.Metrics.rowPadding)
+                .padding(.vertical, 12)
+                Hairline().padding(.leading, Theme.Metrics.rowPadding + Theme.Metrics.avatar + 10)
+            }
+        }
+        .opacity(pulse ? 0.52 : 1.0)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 enum RelativeTime {
     /// Compact relative time like makalam.com ("1 sag", "5 min", "20 noý").
     static func short(_ date: Date, now: Date = Date()) -> String {
