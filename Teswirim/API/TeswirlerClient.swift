@@ -133,7 +133,7 @@ public actor TeswirlerClient: SiteClient {
     private func comments(path: String, cursor: String?) async throws -> CommentPage {
         let skip = Int(cursor ?? "0") ?? 0
         let take = 20
-        let data = try await getData(path: path, query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(take))], auth: false)
+        let data = try await getPublic(path: path, query: [.init(name: "skip", value: String(skip)), .init(name: "take", value: String(take))])
         let rows = data.listItems
         let comments = rows.compactMap { Self.comment($0) }
         let more = data["hasMore"]?.bool ?? (rows.count >= take)

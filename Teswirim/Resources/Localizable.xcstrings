@@ -52,6 +52,23 @@
         }
       }
     },
+    "a11y.scrollToBottom": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прокрутить вниз"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aşak düş"
+          }
+        }
+      }
+    },
     "a11y.source": {
       "extractionState": "manual",
       "localizations": {
@@ -5118,6 +5135,23 @@
         }
       }
     },
+    "toast.copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировано"
+          }
+        },
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Göçürildi"
+          }
+        }
+      }
+    },
     "topics.articlesCount": {
       "extractionState": "manual",
       "localizations": {
@@ -5148,6 +5182,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mowzuklar"
+          }
+        }
+      }
+    },
+    "thread.parentUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öňki ýazgy elýeterli däl"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предыдущий пост недоступен"
+          }
+        }
+      }
+    },
+    "comment.openThread": {
+      "extractionState": "manual",
+      "localizations": {
+        "tk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Söhbedi aç"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть ветку"
           }
         }
       }

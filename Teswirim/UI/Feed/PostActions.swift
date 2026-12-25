@@ -87,13 +87,29 @@ final class PostActions {
 
     func canDeleteComment(_ comment: Comment) -> Bool {
         guard let caps = caps(comment.key.site), caps.deleteComments, let me = accounts()[comment.key.site] else { return false }
-        return me.username.lowercased() == comment.author.username.lowercased()
+        return comment.canDelete ?? (me.username.lowercased() == comment.author.username.lowercased())
     }
 
-    func isCommentDeleted(_ key: ItemKey) -> Bool { deletedComments.contains(key) }
+    func canEditComment(_ comment: Comment) -> Bool {
+        guard let item = comment.asFeedItem else { return false }
+        return canEdit(item)
+    }
+
+    func currentCommentText(_ comment: Comment) -> String {
+        edited[comment.key]?.text ?? comment.text
+    }
+
+    func isCommentDeleted(_ key: ItemKey) -> Bool { deletedComments.contains(key) || removed.contains(key) }
 
     func commentLikeState(_ comment: Comment) -> CommentLikeState {
-        commentLikes[comment.key] ?? CommentLikeState(liked: comment.likedByMe ?? false, likeCount: comment.likeCount)
+        if let local = commentLikes[comment.key] { return local }
+        if let postState = states[comment.key], postState.liked != nil || postState.likeCount != nil {
+            return CommentLikeState(
+                liked: postState.liked ?? comment.likedByMe ?? false,
+                likeCount: postState.likeCount ?? comment.likeCount
+            )
+        }
+        return CommentLikeState(liked: comment.likedByMe ?? false, likeCount: comment.likeCount)
     }
 
     private func userKey(_ site: Site, _ username: String) -> String {
@@ -236,14 +252,23 @@ final class PostActions {
     func toggleCommentLike(_ comment: Comment, on post: FeedItem) async {
         guard !needsSignIn(comment.key.site), let client = clients[comment.key.site] else { return }
         let before = commentLikeState(comment)
+        let beforePostState = states[comment.key]
         let on = !before.liked
         let nextCount = max(0, (before.likeCount ?? 0) + (on ? 1 : -1))
         commentLikes[comment.key] = CommentLikeState(liked: on, likeCount: nextCount)
+        if comment.key.site == .makalam {
+            states[comment.key] = PostState(liked: on, likeCount: nextCount).merged(over: beforePostState ?? PostState())
+        }
         do {
             let server = try await client.setCommentLike(comment, on: post, on: on)
-            commentLikes[comment.key] = CommentLikeState(liked: server.liked, likeCount: server.likeCount ?? nextCount)
+            let resolvedCount = server.likeCount ?? nextCount
+            commentLikes[comment.key] = CommentLikeState(liked: server.liked, likeCount: resolvedCount)
+            if comment.key.site == .makalam {
+                states[comment.key] = PostState(liked: server.liked, likeCount: resolvedCount).merged(over: states[comment.key] ?? PostState())
+            }
         } catch {
             commentLikes[comment.key] = before
+            if comment.key.site == .makalam { states[comment.key] = beforePostState }
             report(error, site: comment.key.site)
         }
     }
@@ -253,6 +278,7 @@ final class PostActions {
         do {
             try await client.deleteComment(comment, on: post)
             deletedComments.insert(comment.key)
+            if comment.key.site == .makalam { removed.insert(comment.key) }
         } catch {
             report(error, site: comment.key.site)
         }

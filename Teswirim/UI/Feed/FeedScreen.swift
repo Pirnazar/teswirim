@@ -11,7 +11,7 @@ struct FeedScreen: View {
     var body: some View {
         @Bindable var router = model.router(tab)
         NavigationStack(path: $router.path) {
-            FeedList(store: store) { route in router.path.append(route) }
+            FeedList(store: store, tab: tab) { route in router.path.append(route) }
                 .navigationTitle(tab == .pikirler ? L10n.t("tab.pikirler") : L10n.t("tab.makalalar"))
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
@@ -49,14 +49,17 @@ struct RouteView: View {
 /// The feed list. Built on `List` (a collection view with real cell sizing) instead of a lazy stack, whose
 /// estimated row heights were corrected while scrolling back up and made the list jump at the top.
 struct FeedList: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: FeedStore
+    let tab: AppTab
     let open: (Route) -> Void
 
     var body: some View {
         @Bindable var store = store
         let items = store.visible
         let prefetch = Set(items.suffix(6).map(\.key))
+        let showingSkeletons = items.isEmpty && (store.isLoading || (store.canLoadMore && store.failed.count < store.filter.sites.count))
         VStack(spacing: 0) {
             FilterBar(filter: $store.filter)
             Hairline()
@@ -69,16 +72,24 @@ struct FeedList: View {
                             }
                             .feedRow()
                         }
-                        ForEach(items) { item in
-                            FeedRow(item: item) { open(Route.open(item)) }
+                        if showingSkeletons {
+                            ForEach(0..<5, id: \.self) { _ in
+                                FeedSkeletonRow(isArticle: store.kind == .article)
+                                    .feedRow()
+                            }
+                        } else {
+                            ForEach(items) { item in
+                                FeedRow(item: item) { open(Route.open(item)) }
+                                    .id(item.key)
+                                    .feedRow()
+                                    .onAppear {
+                                        if prefetch.contains(item.key) { Task { await store.loadMore() } }
+                                    }
+                            }
+                            footer
+                                .frame(maxWidth: .infinity)
                                 .feedRow()
-                                .onAppear {
-                                    if prefetch.contains(item.key) { Task { await store.loadMore() } }
-                                }
                         }
-                        footer
-                            .frame(maxWidth: .infinity)
-                            .feedRow()
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -86,6 +97,16 @@ struct FeedList: View {
                     .refreshable { await store.refresh() }
 
                     topNotice(proxy)
+                }
+                .onChange(of: model.reselectCount(tab)) { _, _ in
+                    Haptics.light()
+                    store.revealHeld()
+                    if let first = store.visible.first?.key {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                            proxy.scrollTo(first, anchor: .top)
+                        }
+                    }
+                    Task { await store.refresh() }
                 }
             }
         }
@@ -111,7 +132,7 @@ struct FeedList: View {
             .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
             .padding(.top, 10)
             .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-        } else if store.showingSnapshot {
+        } else if store.showingSnapshot || (store.isRefreshing && !store.visible.isEmpty) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(L10n.t("feed.updating")).font(Theme.Fonts.footnote)
@@ -123,6 +144,7 @@ struct FeedList: View {
             .overlay(Capsule().stroke(Theme.border.opacity(0.4), lineWidth: 0.5))
             .padding(.top, 10)
             .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 
@@ -436,6 +458,7 @@ struct CountersRow: View {
                     Task { await actions.toggleLike(item) }
                 } label: {
                     Label("\(max(0, state.likeCount ?? 0))", systemImage: state.liked == true ? "heart.fill" : "heart")
+                        .symbolEffect(.bounce, value: state.liked == true)
                         .foregroundStyle(state.liked == true ? Theme.like : Theme.muted)
                         .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
                         .contentShape(Rectangle())
@@ -469,6 +492,7 @@ struct CountersRow: View {
                         }
                     } label: {
                         Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                            .symbolEffect(.bounce, value: state.reposted == true)
                             .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
                             .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
                             .contentShape(Rectangle())
@@ -480,6 +504,7 @@ struct CountersRow: View {
                         Task { await actions.toggleRepost(item) }
                     } label: {
                         Label("\(max(0, state.repostCount ?? 0))", systemImage: "arrow.2.squarepath")
+                            .symbolEffect(.bounce, value: state.reposted == true)
                             .foregroundStyle(state.reposted == true ? Theme.ok : Theme.muted)
                             .frame(minWidth: 44, minHeight: rowHeight, alignment: .leading)
                             .contentShape(Rectangle())
@@ -494,6 +519,7 @@ struct CountersRow: View {
                     Task { await actions.toggleSaved(item) }
                 } label: {
                     Image(systemName: state.saved == true ? "bookmark.fill" : "bookmark")
+                        .symbolEffect(.bounce, value: state.saved == true)
                         .foregroundStyle(state.saved == true ? Theme.accent : Theme.muted)
                         .frame(minWidth: 40, minHeight: rowHeight, alignment: .trailing)
                         .contentShape(Rectangle())

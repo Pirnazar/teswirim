@@ -24,6 +24,7 @@ struct ChatView: View {
     @State private var typing: TypingSession?
     @State private var deleting: ChatMessage?
     @State private var actionError: String?
+    @State private var atBottom = true
     @FocusState private var focused: Bool
 
     init(conversation: Conversation) {
@@ -46,57 +47,96 @@ struct ChatView: View {
                 Hairline()
             }
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        if olderCursor != nil {
-                            Button(L10n.t("chat.older")) { Task { await loadOlder() } }
-                                .buttonStyle(PillButtonStyle(kind: .secondary)).padding(8)
-                        }
-                        if let error {
-                            VStack(spacing: 10) {
-                                Text(error).font(Theme.Fonts.footnote).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
-                                    .multilineTextAlignment(.center)
-                                HStack(spacing: 10) {
-                                    if loadGate.failure == .signInRequired {
-                                        Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
-                                            .buttonStyle(PillButtonStyle(kind: .primary))
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            if olderCursor != nil {
+                                Button(L10n.t("chat.older")) { Task { await loadOlder() } }
+                                    .buttonStyle(PillButtonStyle(kind: .secondary)).padding(8)
+                            }
+                            if let error {
+                                VStack(spacing: 10) {
+                                    Text(error).font(Theme.Fonts.footnote).foregroundStyle(loadGate.failure == .notFound ? Theme.fg : Theme.danger)
+                                        .multilineTextAlignment(.center)
+                                    HStack(spacing: 10) {
+                                        if loadGate.failure == .signInRequired {
+                                            Button(L10n.f("login.button.site", site.displayName)) { model.loginSite = site }
+                                                .buttonStyle(PillButtonStyle(kind: .primary))
+                                        }
+                                        Button(L10n.t("action.retry")) { Task { await load() } }
+                                            .buttonStyle(PillButtonStyle(kind: .secondary))
                                     }
-                                    Button(L10n.t("action.retry")) { Task { await load() } }
-                                        .buttonStyle(PillButtonStyle(kind: .secondary))
                                 }
+                                .padding(12)
                             }
-                            .padding(12)
+                            if messages.isEmpty && !loading && error == nil {
+                                Text(L10n.t("chat.empty")).font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted).padding(32)
+                            }
+                            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                                if let day = dayLabel(at: index) {
+                                    Text(day).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted)
+                                        .padding(.horizontal, 10).padding(.vertical, 4)
+                                        .background(Theme.surface, in: Capsule())
+                                        .padding(.vertical, 8)
+                                }
+                                let ends = endsRun(at: index)
+                                MessageBubble(message: message, site: site,
+                                              showSender: isGroup && !message.isMine && startsRun(at: index),
+                                              showStatus: ends || message.delivery != .sent || !message.reactions.isEmpty,
+                                              onReply: canQuote(message) ? {
+                                                  withAnimation(.spring(duration: 0.22)) { replyingTo = message }
+                                                  focused = true
+                                              } : nil,
+                                              reactions: canAct(on: message) ? (caps?.chatReactions ?? []) : [],
+                                              onReact: { emoji in Task { await react(message, emoji) } },
+                                              onDelete: canDelete(message) ? { deleting = message } : nil) {
+                                    Task { await resend(message) }
+                                }
+                                .padding(.bottom, ends ? 8 : 2)
+                                .id(message.id)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-bottom")
+                                .onAppear { atBottom = true }
+                                .onDisappear { atBottom = false }
                         }
-                        if messages.isEmpty && !loading && error == nil {
-                            Text(L10n.t("chat.empty")).font(Theme.Fonts.subheadline).foregroundStyle(Theme.muted).padding(32)
-                        }
-                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if let day = dayLabel(at: index) {
-                                Text(day).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Theme.surface, in: Capsule())
-                                    .padding(.vertical, 8)
-                            }
-                            MessageBubble(message: message, site: site,
-                                          showSender: isGroup && !message.isMine && startsRun(at: index),
-                                          onReply: canQuote(message) ? { replyingTo = message; focused = true } : nil,
-                                          reactions: canAct(on: message) ? (caps?.chatReactions ?? []) : [],
-                                          onReact: { emoji in Task { await react(message, emoji) } },
-                                          onDelete: canDelete(message) ? { deleting = message } : nil) {
-                                Task { await resend(message) }
-                            }
-                            .id(message.id)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .defaultScrollAnchor(.bottom)
+                    .onChange(of: messages.last?.id) { old, id in
+                        guard let id else { return }
+                        if old == nil {
+                            proxy.scrollTo(id, anchor: .bottom)
+                        } else if atBottom || messages.last?.isMine == true {
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+
+                    if !atBottom && messages.count > 6 {
+                        Button {
+                            Haptics.light()
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                proxy.scrollTo("chat-bottom", anchor: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(Theme.Fonts.subheadlineSemibold)
+                                .foregroundStyle(Theme.fg)
+                                .frame(width: Theme.Metrics.minTouch, height: Theme.Metrics.minTouch)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Theme.border.opacity(0.45), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
+                        }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 10)
+                        .accessibilityLabel(L10n.t("a11y.scrollToBottom"))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: messages.last?.id) { old, id in
-                    guard let id else { return }
-                    if old == nil { proxy.scrollTo(id, anchor: .bottom) } else { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
-                }
+                .animation(.easeOut(duration: 0.18), value: atBottom)
             }
             Hairline()
             composer
@@ -204,6 +244,17 @@ struct ChatView: View {
         index == 0 || messages[index - 1].senderName != messages[index].senderName || messages[index - 1].isMine
     }
 
+    /// Last message of a consecutive run from the same sender within 3 minutes.
+    private func endsRun(at index: Int) -> Bool {
+        guard index + 1 < messages.count else { return true }
+        let cur = messages[index], next = messages[index + 1]
+        if cur.isMine != next.isMine || cur.senderName != next.senderName { return true }
+        if let a = cur.createdAt, let b = next.createdAt {
+            if !Calendar.current.isDate(a, inSameDayAs: b) || b.timeIntervalSince(a) > 180 { return true }
+        }
+        return false
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             if let peer = conversation.peer {
@@ -298,7 +349,7 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 4) {
             if let reply = replyingTo {
                 HStack(spacing: 8) {
-                    Rectangle().fill(Theme.accent).frame(width: 3, height: 30)
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 3, height: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(reply.isMine ? L10n.t("chat.replyToSelf") : L10n.f("chat.replyTo", reply.senderName ?? conversation.title))
                             .font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.accent)
@@ -306,7 +357,9 @@ struct ChatView: View {
                             .font(Theme.Fonts.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer()
-                    Button { replyingTo = nil } label: {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { replyingTo = nil }
+                    } label: {
                         Image(systemName: "xmark")
                             .font(Theme.Fonts.captionSemibold)
                             .frame(minWidth: Theme.Metrics.minTouch, minHeight: Theme.Metrics.minTouch)
@@ -315,7 +368,11 @@ struct ChatView: View {
                     .foregroundStyle(Theme.muted)
                     .accessibilityLabel(L10n.t("action.cancel"))
                 }
-                .padding(.horizontal, 4)
+                .padding(.leading, 8)
+                .padding(.trailing, 2)
+                .padding(.vertical, 2)
+                .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !files.isEmpty {
                 PendingPhotosStrip(files: files) { files.remove(at: $0) }
@@ -514,6 +571,7 @@ struct MessageBubble: View {
     let message: ChatMessage
     let site: Site
     var showSender = false
+    var showStatus = true
     var onReply: (() -> Void)? = nil
     /// Quick reactions of the site (empty when reacting is not possible here).
     var reactions: [String] = []
@@ -521,55 +579,125 @@ struct MessageBubble: View {
     var onDelete: (() -> Void)? = nil
     let retry: () -> Void
 
+    @State private var dragOffset: CGFloat = 0
+    @State private var swipeTriggered = false
+    @State private var isHorizontalDrag: Bool? = nil
+
+    private let replyThreshold: CGFloat = 46
+
     var body: some View {
-        HStack(alignment: .bottom) {
-            if message.isMine { Spacer(minLength: 48) }
-            VStack(alignment: message.isMine ? .trailing : .leading, spacing: 3) {
-                if showSender, let name = message.senderName {
-                    Text(name).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted).padding(.horizontal, 6)
-                }
-                bubble
-                    .contextMenu {
-                        if !reactions.isEmpty {
-                            ControlGroup {
-                                ForEach(reactions, id: \.self) { emoji in
-                                    Button(emoji) { onReact(emoji) }
+        let progress = min(1, abs(dragOffset) / replyThreshold)
+        ZStack(alignment: .trailing) {
+            if onReply != nil && dragOffset < -4 {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(Theme.Fonts.footnoteSemibold)
+                    .foregroundStyle(swipeTriggered ? Theme.onAccent : Theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(swipeTriggered ? Theme.accent : Theme.surface, in: Circle())
+                    .overlay(Circle().stroke(Theme.accent.opacity(swipeTriggered ? 0 : 0.35), lineWidth: 1))
+                    .scaleEffect(0.6 + 0.4 * progress)
+                    .opacity(Double(progress))
+                    .padding(.trailing, 4)
+                    .accessibilityHidden(true)
+            }
+
+            HStack(alignment: .bottom) {
+                if message.isMine { Spacer(minLength: 48) }
+                VStack(alignment: message.isMine ? .trailing : .leading, spacing: 3) {
+                    if showSender, let name = message.senderName {
+                        Text(name).font(Theme.Fonts.captionSemibold).foregroundStyle(Theme.muted).padding(.horizontal, 6)
+                    }
+                    bubble
+                        .onTapGesture(count: 2) {
+                            if !message.isDeleted && reactions.contains("❤️") {
+                                onReact("❤️")
+                            }
+                        }
+                        .contextMenu {
+                            if !reactions.isEmpty {
+                                ControlGroup {
+                                    ForEach(reactions, id: \.self) { emoji in
+                                        Button(emoji) { onReact(emoji) }
+                                    }
+                                }
+                                .controlGroupStyle(.compactMenu)
+                            }
+                            if let onReply {
+                                Button(action: onReply) { Label(L10n.t("reply.action"), systemImage: "arrowshape.turn.up.left") }
+                            }
+                            if !message.text.isEmpty && !message.isDeleted {
+                                Button {
+                                    UIPasteboard.general.string = message.text
+                                    Haptics.light()
+                                    model.showToast(L10n.t("toast.copied"))
+                                } label: {
+                                    Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
                                 }
                             }
-                            .controlGroupStyle(.compactMenu)
-                        }
-                        if let onReply {
-                            Button(action: onReply) { Label(L10n.t("reply.action"), systemImage: "arrowshape.turn.up.left") }
-                        }
-                        if !message.text.isEmpty && !message.isDeleted {
-                            Button { UIPasteboard.general.string = message.text } label: {
-                                Label(L10n.t("action.copy"), systemImage: "doc.on.doc")
+                            ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, media in
+                                ShareLink(item: media.url) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                            }
+                            if let onDelete {
+                                Button(role: .destructive, action: onDelete) { Label(L10n.t("chat.delete"), systemImage: "trash") }
                             }
                         }
-                        ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, media in
-                            ShareLink(item: media.url) { Label(L10n.t("action.share"), systemImage: "square.and.arrow.up") }
+                    if !message.reactions.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(message.reactions, id: \.emoji) { reaction in
+                                Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji)
+                                    .font(Theme.Fonts.footnote)
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(reaction.mine ? Theme.accent.opacity(0.18) : Theme.surface, in: Capsule())
+                                    .overlay(Capsule().stroke(reaction.mine ? Theme.accent : Theme.border, lineWidth: 1))
+                                    .onTapGesture { if !reactions.isEmpty { onReact(reaction.emoji) } }
+                            }
                         }
-                        if let onDelete {
-                            Button(role: .destructive, action: onDelete) { Label(L10n.t("chat.delete"), systemImage: "trash") }
-                        }
+                        .accessibilityElement(children: .combine)
                     }
-                if !message.reactions.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(message.reactions, id: \.emoji) { reaction in
-                            Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji)
-                                .font(Theme.Fonts.footnote)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(reaction.mine ? Theme.accent.opacity(0.18) : Theme.surface, in: Capsule())
-                                .overlay(Capsule().stroke(reaction.mine ? Theme.accent : Theme.border, lineWidth: 1))
-                                .onTapGesture { if !reactions.isEmpty { onReact(reaction.emoji) } }
-                        }
+                    if showStatus {
+                        status
                     }
-                    .accessibilityElement(children: .combine)
                 }
-                status
+                if !message.isMine { Spacer(minLength: 48) }
             }
-            if !message.isMine { Spacer(minLength: 48) }
+            .offset(x: dragOffset)
+            .contentShape(Rectangle())
+            .simultaneousGesture(swipeToReplyGesture)
         }
+    }
+
+    private var swipeToReplyGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            .onChanged { value in
+                guard onReply != nil else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if isHorizontalDrag == nil {
+                    guard abs(dx) > 8 || abs(dy) > 8 else { return }
+                    // Lock only for clear leftward horizontal swipes (never steals vertical scroll or back-swipe).
+                    isHorizontalDrag = dx < 0 && abs(dx) > abs(dy) * 1.35
+                }
+                guard isHorizontalDrag == true else { return }
+                let clamped = max(-72, min(0, dx * 0.72))
+                dragOffset = clamped
+                if clamped <= -replyThreshold && !swipeTriggered {
+                    swipeTriggered = true
+                    Haptics.light()
+                } else if clamped > -replyThreshold && swipeTriggered {
+                    swipeTriggered = false
+                }
+            }
+            .onEnded { _ in
+                let shouldReply = swipeTriggered
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                    dragOffset = 0
+                }
+                swipeTriggered = false
+                isHorizontalDrag = nil
+                if shouldReply {
+                    onReply?()
+                }
+            }
     }
 
     private var foreground: Color { message.isMine ? Theme.onAccent : Theme.fg }
