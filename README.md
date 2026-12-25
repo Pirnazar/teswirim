@@ -1,17 +1,28 @@
 # Teswirim — iOS-клиент для makalam.com и teswirler.com
 
 Нативное приложение на SwiftUI (iOS 17+). Основной язык интерфейса — туркменский, дополнительный — русский
-(`Teswirim/Resources/Localizable.xcstrings`, 303 ключа, `developmentRegion = tk`).
+(`Teswirim/Resources/Localizable.xcstrings`, 307 ключей, `developmentRegion = tk`).
 Дизайн построен по Apple HIG: семантические системные поверхности iOS (светлая, тёмная тема и Increase Contrast),
 брендовый акцент Caspian Teal-Blue, раздельные неколлидирующие цвета источников (`Makalam` / `Teswirler`),
 полная поддержка **Dynamic Type** со связкой шрифтов **SF Pro** (UI и Pikirler) + **New York serif** (карточки и ридер статей),
-компактные карточки ленты и нативные жесты (свайп для закладок, прочтения уведомлений и удаления чатов).
+компактные карточки ленты и нативные жесты (свайп для ответа в чатах, закладок, прочтения уведомлений и удаления чатов).
 Логотипы сайтов не копировались, иконка приложения своя.
 
 Четыре вкладки: **Pikirler**, **Makalalar**, **Hatlar**, **Gözleg**. У каждой вкладки свой `NavigationStack`,
 сохраняемый в `TabRouter` внутри `AppModel`, поэтому переключение вкладок не сбрасывает стек навигации и позицию
-прокрутки. Редактор публикации (`ComposeScreen`) открывается модальным экраном из кнопки на панели инструментов
+прокрутки. Повторное нажатие на активную вкладку возвращает в корень или прокручивает ленту наверх с обновлением.
+Редактор публикации (`ComposeScreen`) открывается модальным экраном из кнопки на панели инструментов
 (с индикатором сохранённого черновика).
+
+## Участие в тестировании
+
+Хотите попробовать **Teswirim** на своём iPhone (через TestFlight) и помочь с тестированием?
+Напишите мне напрямую — добавлю вас в список тестировщиков и буду рад любым отзывам и найденным багам:
+
+- **GitHub:** [@Pirnazar](https://github.com/Pirnazar) (или откройте [Issue](https://github.com/Pirnazar/teswirim/issues))
+- **Makalam / Teswirler:** напишите в личные сообщения автору (`@pirnazar`)
+
+> Для доступа к TestFlight понадобится ваш Apple ID (e-mail), на который придёт приглашение от Apple.
 
 ## Сборка
 
@@ -58,7 +69,7 @@ workflow собирает архив, сверяет bundle ID, версию и 
 не зависят от UIKit. `Package.swift` собирает их отдельно:
 
 ```powershell
-Tools\swift-win.cmd test --build-system native          # 119 unit-тестов
+Tools\swift-win.cmd test --build-system native          # 125 unit-тестов
 Tools\swift-win.cmd run --build-system native LiveCheck  # живые анонимные запросы к обоим сайтам
 ```
 
@@ -75,7 +86,7 @@ Tools\swift-win.cmd run --build-system native LiveCheck  # живые анони
 | `Teswirim/Platform` | `KeychainStore`: токены и cookie, по одному элементу Keychain на сайт |
 | `Teswirim/UI`, `Teswirim/App` | SwiftUI-экраны (`FeedScreen`, `DetailViews`, `SocialSheets`, `ModerationSheet`, `TopicScreen`, `ChatsScreen`, `ChatView`, `ProfileView`, `SearchScreen`, `NotificationsScreen`, `AccountViews`, `ComposeScreen`), дизайн-система `Theme`, `AppModel`, `RemoteImage`, `NotificationService` |
 | `Config` | `App.xcconfig` (версия, bundle ID, флаг `MAKALAM_REST_ENABLED`), `Teswirim-Info.plist` (фоновое обновление) |
-| `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM — 119 тестов); фикстуры — реальные анонимные ответы сайтов |
+| `TeswirimTests` | XCTest (запускаются и в Xcode, и через SwiftPM — 125 тестов); фикстуры — реальные анонимные ответы сайтов |
 | `Tools` | `LiveCheck` (живая проверка чтения), `probe_auth.py` (проверка API с входом, запускаете вы сами), `swift-win.cmd` |
 
 ## Как устроены сайты (обновлено 22.12.2026)
@@ -422,7 +433,7 @@ Teswirim, поэтому в обычных сборках выбран дейс�
 
 1. Сборка в Xcode и запуск в симуляторе. SwiftUI-слой (`Teswirim/UI`, `App`, `Platform`) на Windows проверен
    только синтаксически: типы SwiftUI и UIKit не проверялись.
-2. `xcodebuild … test`: те же 119 тестов внутри app-хоста (запускаются автоматически в GitHub Actions).
+2. `xcodebuild … test`: те же 125 тестов внутри app-хоста (запускаются автоматически в GitHub Actions).
 3. В симуляторе вручную:
    - пролистать Pikirler до 5+ страниц, переключая фильтры и вкладки; позиция и путь должны сохраниться;
    - выключить сеть, обновить ленту, включить и нажать «Gaýtala» у одного источника;
